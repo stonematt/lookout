@@ -387,25 +387,15 @@ describe("the feature tile", () => {
     });
 
     it.each([
-      [
-        "temperature",
-        64,
-        "f",
-        62,
-        "Temperature was outside its usual range at 1 pm; back inside now",
-        "64.0°",
-      ],
-      [
-        "humidity",
-        48,
-        "pct",
-        30,
-        "Humidity was outside its usual range at 1 pm; back inside now",
-        "48%",
-      ],
-    ])(
-      "says a held %s back inside its band was outside, and when, naming no side",
-      (reading, value, unit, percentile, finding, shown) => {
+      ["temperature", 64, "f", 62, undefined, "Temperature was outside its usual range", "64.0°"],
+      ["temperature", 64, "f", 62, null, "Temperature was outside its usual range", "64.0°"],
+      ["temperature", 64, "f", 62, "above", "Temperature was above its usual range", "64.0°"],
+      ["temperature", 41, "f", 62, "below", "Temperature was below its usual range", "41.0°"],
+      ["humidity", 48, "pct", 30, undefined, "Humidity was outside its usual range", "48%"],
+      ["humidity", 48, "pct", 30, "below", "Humidity was below its usual range", "48%"],
+    ] as const)(
+      "says a held %s back inside its band was outside, and when (direction %s)",
+      (reading, value, unit, percentile, direction, start, shown) => {
         draw(
           edited("seasoned", {
             feature: {
@@ -413,17 +403,19 @@ describe("the feature tile", () => {
               since_ms: since,
               held: true,
               outside_usual: false,
+              ...(direction === undefined ? {} : { direction }),
             },
           }),
         );
         const text = tileText();
+        const finding = `${start} at 1 pm; back inside now`;
 
         expect(text.finding).toBe(finding);
         expect(text.value).toBe(shown);
         expect(text.kicker).toBe(`Earlier · ${reading}`);
         expect(text.name).toContain(finding);
         const all = `${text.kicker} ${text.finding} ${text.name}`;
-        expect(all).not.toMatch(/unusual|than usual|percentile|held|above|below/i);
+        expect(all).not.toMatch(/unusual|than usual|percentile|held/i);
       },
     );
   });

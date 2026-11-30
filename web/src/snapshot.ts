@@ -1804,6 +1804,12 @@ export interface Feature {
    * A3, and then the reading is outside.
    */
   outside_usual?: boolean | null;
+  /**
+   * For "unusual", which side of its usual range the reading was on:
+   * "above" or "below" (#584). Null or absent when the snapshot does not say,
+   * and absent in a snapshot written before it.
+   */
+  direction?: "above" | "below" | null;
 }
 
 /** The current dry spell against the usual dry spell (`DrySpellNow`). */
@@ -1912,7 +1918,11 @@ function checkFeature(feature: unknown): void {
     (feature.held === undefined || typeof feature.held === "boolean") &&
     (feature.outside_usual === undefined ||
       feature.outside_usual === null ||
-      typeof feature.outside_usual === "boolean");
+      typeof feature.outside_usual === "boolean") &&
+    (feature.direction === undefined ||
+      feature.direction === null ||
+      feature.direction === "above" ||
+      feature.direction === "below");
   if (!ok) throw new SnapshotContractError("dashboard: feature malformed");
 }
 

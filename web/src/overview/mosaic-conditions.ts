@@ -140,17 +140,16 @@ function windChart(snapshot: DashboardSnapshot, width: number): SVGSVGElement | 
 }
 
 /**
- * Whether the live wind is calm: a speed of exactly 0 (#598).
- *
- * TODO(#597): Python will null `wind_dir_deg` below `calm_below_mph`. Then
- * "calm" keys on a null direction with a known speed, not on a speed of 0,
- * and this test goes.
+ * Whether the live wind is calm (#598, #635): a known speed with no
+ * direction, which is how Python writes a wind under `calm_below_mph`. A
+ * speed of exactly 0 also counts, for a snapshot written before that change
+ * (the site reads versions N and N-1).
  *
  * @param c - The current conditions.
- * @returns True at a speed of exactly 0.
+ * @returns True on a null direction with a known speed, or a speed of 0.
  */
 export function isCalm(c: DashboardSnapshot["current"]): boolean {
-  return c.wind_speed_mph === 0;
+  return c.wind_speed_mph === 0 || (c.wind_dir_deg === null && c.wind_speed_mph !== null);
 }
 
 /**

@@ -81,6 +81,10 @@ Stop it with Ctrl-C, or `kill` its PID.
   grid, the "so far" sentences) keep the date the golden was built, so a
   shifted date can sit beside another month's label. A real snapshot boxes
   the reading's own month.
+- `?variant=calm|held-above|held-below` edits the served dashboard to show a
+  state no golden holds: a light wind with a null direction (`calm`), or a
+  held temperature reading back inside its usual range, named by side. Python
+  decides these in real snapshots; the variants are only to look at.
 - `?theme=light|dark` forces a theme.
 - `/current` has `last_data: null` here, because Ambient is never called in
   dev.
