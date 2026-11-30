@@ -7,10 +7,23 @@
  *
  * Offers `COLUMN_MIN_TOP`, `dualScale` and `dualTickText`.
  */
-import { zeroTicks } from "./svg.js";
+import { roundStep, zeroTicks } from "./svg.js";
 
 /** The column axis never tops below this many inches. */
 export const COLUMN_MIN_TOP = 0.02;
+
+/**
+ * The column axis's steps (times a power of ten). No step is more than 1.5
+ * times the one below, so the tallest column lands between a third and a
+ * half of the top.
+ */
+const COLUMN_LADDER = [1, 1.5, 2, 3, 4, 5, 6, 8, 10];
+
+/** The tallest column sits at most this fraction of the column top: mid-height. */
+const COLUMN_MAX_SHARE = 0.5;
+
+/** Float slack when a need lands on a step. */
+const STEP_TOLERANCE = 1e-12;
 
 /** Both axes of a dual chart, the same count of ticks on one grid. */
 export interface DualScale {
@@ -23,18 +36,18 @@ export interface DualScale {
 }
 
 /**
- * The column axis for `steps` steps: the smallest round step whose top is at
- * least twice the tallest column (and at least `COLUMN_MIN_TOP`), so the
- * tallest column never rises above mid-height.
+ * The column axis for `steps` steps: the smallest step on `COLUMN_LADDER`
+ * whose top is at least twice the tallest column (and at least
+ * `COLUMN_MIN_TOP`), so the tallest column sits between a third and a half
+ * of the top.
  *
  * @param columnMax - The tallest column drawn.
  * @param steps - How many steps up the axis.
  * @returns The ticks, ascending from 0.
  */
 function columnTicksFor(columnMax: number, steps: number): number[] {
-  const need = Math.max(columnMax * 2, COLUMN_MIN_TOP) / steps;
-  const power = 10 ** Math.floor(Math.log10(need));
-  const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= need - 1e-12) ?? need;
+  const need = Math.max(columnMax / COLUMN_MAX_SHARE, COLUMN_MIN_TOP) / steps;
+  const step = roundStep(need, COLUMN_LADDER, STEP_TOLERANCE);
   return Array.from({ length: steps + 1 }, (_, i) => Number((i * step).toPrecision(6)));
 }
 
