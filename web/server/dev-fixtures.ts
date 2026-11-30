@@ -15,6 +15,11 @@
  *   times. Month keys ("YYYY-MM"), water years and day indexes are not
  *   moved. Without `age` the goldens are served as recorded, which is long
  *   stale.
+ * - `?variant=calm|held-above|held-below` edits the served dashboard for a
+ *   state no golden holds (#635): `calm` is a light wind with a null direction;
+ *   `held-above` and `held-below` make the feature a held temperature reading
+ *   back inside its usual range, on that side. Python decides these in real
+ *   snapshots; here they are only to look at.
  * - `/current` carries no live reading (`last_data: null`): Ambient is never
  *   called in dev.
  * - `/event?start=<ms>` serves the golden curve files in
@@ -85,6 +90,34 @@ function goldenCurve(scenario: Scenario, startMs: number): string | null {
   return near === undefined ? null : readFileSync(`${dir}/${scenario}.${near}.json`, "utf8");
 }
 
+const VARIANTS = ["calm", "held-above", "held-below"] as const;
+type Variant = (typeof VARIANTS)[number];
+
+/** A dashboard edited to show one state no golden holds (`?variant=`). */
+function applyVariant(doc: Record<string, unknown>, variant: Variant): Record<string, unknown> {
+  if (variant === "calm") {
+    const current = doc.current as Record<string, unknown>;
+    return {
+      ...doc,
+      current: { ...current, wind_speed_mph: 0.6, wind_dir_deg: null, wind_gust_mph: 1.1 },
+    };
+  }
+  const since = ((doc.observed_at_ms as number | null) ?? 0) - 2 * 3_600_000;
+  const feature = {
+    kind: "unusual",
+    reading: "temperature",
+    value: 64,
+    unit: "f",
+    percentile: 62,
+    event_start_ms: null,
+    since_ms: since,
+    held: true,
+    outside_usual: false,
+    direction: variant === "held-above" ? "above" : "below",
+  };
+  return { ...doc, feature };
+}
+
 /** How far a served golden moves: milliseconds, and the station days that crosses. */
 interface Shift {
   ms: number;
@@ -141,7 +174,12 @@ function shiftTimes(value: unknown, shift: Shift): unknown {
 }
 
 /** Read sources over one golden, shifted so it is `ageMinutes` old. */
-function fixtureSources(scenario: Scenario, ageMinutes: number | null, nowMs: number): ReadSources {
+function fixtureSources(
+  scenario: Scenario,
+  ageMinutes: number | null,
+  nowMs: number,
+  variant: Variant | null,
+): ReadSources {
   const head = goldenDoc(scenario, "dashboard");
   const { mac, tz } = head.station as { mac: string; tz: string };
   const observed = head.observed_at_ms as number | null;
@@ -154,7 +192,16 @@ function fixtureSources(scenario: Scenario, ageMinutes: number | null, nowMs: nu
   return {
     readStations: async () => parseStationIndex(shiftTimes(goldenDoc(scenario, "stations"), shift)),
     readSnapshot: async (asked, kind) =>
-      asked === mac ? JSON.stringify(shiftTimes(goldenDoc(scenario, kind), shift)) : null,
+      asked !== mac
+        ? null
+        : JSON.stringify(
+            shiftTimes(
+              variant !== null && kind === "dashboard"
+                ? applyVariant(goldenDoc(scenario, kind), variant)
+                : goldenDoc(scenario, kind),
+              shift,
+            ),
+          ),
     readLive: async () => null,
     readCurve: async (asked, startMs) => {
       const text = asked === mac ? goldenCurve(scenario, startMs - delta) : null;
@@ -164,7 +211,7 @@ function fixtureSources(scenario: Scenario, ageMinutes: number | null, nowMs: nu
 }
 
 /** The lane server's own query parameters. */
-const DEV_PARAMS = ["fixture", "age"] as const;
+const DEV_PARAMS = ["fixture", "age", "variant"] as const;
 
 /**
  * Answer a lane-server request for `/dashboard`, `/current`, `/event`,
@@ -199,7 +246,11 @@ export async function devResponse(url: string, env: Env, nowMs: number): Promise
   if (age !== null && !Number.isFinite(age)) {
     return errorResponse(400, "age must be a number of minutes");
   }
-  const sources = fixtureSources(scenario as Scenario, age, nowMs);
+  const variant = parsed.searchParams.get("variant");
+  if (variant !== null && !VARIANTS.includes(variant as Variant)) {
+    return errorResponse(400, `variant must be one of ${VARIANTS.join(", ")}`);
+  }
+  const sources = fixtureSources(scenario as Scenario, age, nowMs, variant as Variant | null);
   // `fixture` and `age` are the lane server's own: the real read functions
   // refuse them, so they are taken off before the handler sees the request,
   // and put back on any redirect it answers.

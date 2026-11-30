@@ -1561,7 +1561,7 @@ class SolarMonth:
     status: GapStatus
     to_date_kwh_m2: Optional[float] = None
     projected_kwh_m2: Optional[float] = None
-    projection: Optional[str] = None
+    projection: Optional[Literal["past_years", "days_elapsed"]] = None
 
 
 @dataclass(frozen=True)

@@ -18,6 +18,21 @@ describe("the lane server's read functions", () => {
     expect(await response!.json()).toEqual(golden("raining", "dashboard"));
   });
 
+  it("edits the dashboard for a variant no golden holds, and refuses an unknown one", async () => {
+    type Doc = { current: Record<string, unknown>; feature: Record<string, unknown> };
+    const calm = await devResponse("/dashboard?variant=calm", {}, NOW);
+    expect(((await calm!.json()) as Doc).current).toMatchObject({
+      wind_dir_deg: null,
+      wind_speed_mph: 0.6,
+    });
+    const held = await devResponse("/dashboard?fixture=seasoned&variant=held-below", {}, NOW);
+    expect(((await held!.json()) as Doc).feature).toMatchObject({
+      outside_usual: false,
+      direction: "below",
+    });
+    expect((await devResponse("/dashboard?variant=nope", {}, NOW))!.status).toBe(400);
+  });
+
   it("takes the default golden from the environment", async () => {
     const response = await devResponse("/dashboard", { LOOKOUT_FIXTURE: "raining" }, NOW);
     expect(await response!.json()).toEqual(golden("raining", "dashboard"));

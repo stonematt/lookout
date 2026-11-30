@@ -176,7 +176,7 @@ def _slots(
 ) -> RainSlots:
     """
     The story's chart: `STORY_HOURS` of rain in `SLOT_MINUTES` slots up to
-    the build time, with the event's running total.
+    the build time, each slot on a `SLOT_MINUTES` mark, with the event's running total.
 
     The total runs back from the event's total, less the rain of the slots
     after each one, so the line ends on the number the story tells; a
@@ -190,11 +190,21 @@ def _slots(
     """
     slot_ms = SLOT_MINUTES * _MINUTE_MS
     count = STORY_HOURS * 60 // SLOT_MINUTES
-    start_ms = clock.now_ms - count * slot_ms
-    inside = (readings["dateutc"] > start_ms) & (readings["dateutc"] <= clock.now_ms)
+    # Slot i ends on a mark, a multiple of the slot length in epoch ms; the
+    # last mark is the one nearest the build, so the slot under way is last.
+    last_mark = (clock.now_ms + slot_ms // 2) // slot_ms
+    start_ms = (last_mark - count) * slot_ms
+    # A reading belongs to the slot of its nearest mark, so one a minute off
+    # the 5-minute mark still fills its own slot. The window starts at the
+    # oldest slot's rounding edge, so a reading that rounds to the mark
+    # before it is out, never added to slot 0; the newest edge is the build.
+    window_start = start_ms + slot_ms // 2
+    inside = (readings["dateutc"] >= window_start) & (
+        readings["dateutc"] <= clock.now_ms
+    )
     rows = readings.loc[inside]
-    # A reading on a slot's end belongs to that slot: (start, end].
-    index = ((rows["dateutc"] - start_ms - 1) // slot_ms).astype(int)
+    nearest = (rows["dateutc"] + slot_ms // 2) // slot_ms
+    index = (nearest - (last_mark - count) - 1).astype(int)
     sums = rows.groupby(index)["rain_in"].sum()
     rain: List[Optional[float]] = [
         number(sums[i]) if i in sums.index else None for i in range(count)

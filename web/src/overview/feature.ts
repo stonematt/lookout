@@ -235,12 +235,13 @@ function unusualView(snapshot: DashboardSnapshot, feature: Feature): FeatureView
   // A held reading back inside its usual band (Release A3's 3-hour hold,
   // #533; #578): say it was outside and when, from `since_ms`, with no
   // percentile as now. Absent `outside_usual` (a snapshot before Release A3)
-  // counts as outside. The snapshot carries no side (#584 adds one), so the
-  // wording names none.
+  // counts as outside. The side comes from `direction` (#635); absent or
+  // null, the wording names none.
   const backInsideBand = feature.outside_usual === false;
   if (backInsideBand) {
     const when = feature.since_ms === undefined ? "" : ` at ${hourName(feature.since_ms)}`;
-    const finding = `${upperFirst(reading.name)} was outside its usual range${when}; back inside now`;
+    const side = feature.direction ?? "outside";
+    const finding = `${upperFirst(reading.name)} was ${side} its usual range${when}; back inside now`;
     return {
       kind: "unusual",
       kicker: `Earlier · ${reading.name}`,

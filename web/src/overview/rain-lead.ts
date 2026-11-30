@@ -246,7 +246,7 @@ function source(snapshot: DashboardSnapshot) {
   return {
     line: "rain each 5 minutes, the event's total, wet hours, rain to date.",
     method:
-      "Last rain is the gauge's last tip; while it is within 3 hours, rain leads. The columns are the rain each 5 minutes of the last 3 hours, from the daily counter; the line is the event's running total, ending on the station's own event total, on an axis ten times the columns'. A 5 minutes with no reading is hatched, never read as dry." +
+      "Last rain is the gauge's last tip; while it is within 3 hours, rain leads. The columns are the rain each 5 minutes of the last 3 hours, from the daily counter; the line is the event's running total, ending on the station's own event total. A 5 minutes with no reading is hatched, never read as dry." +
       bars +
       ` ${rainTile.source(snapshot).method}`,
   };

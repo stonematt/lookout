@@ -13,7 +13,7 @@
  *   area), on the right axis, against the median event's total, dashed. It
  *   ends in a dot labelled with its total ("0.31 in so far"); the live
  *   event's dot is the `now` mark.
- * - The two axes keep a fixed 10:1 ratio and rescale together
+ * - Each axis fits its own marks, on one shared grid
  *   (`web/src/charts/dual.ts`), so the columns and the line share one grid.
  *
  * The time axis reads plain times ("6 pm", "noon"), the date said on the
@@ -358,8 +358,7 @@ const HOUR_MS = 3_600_000;
  * the time since the reading before; none after a gap) gathered into the
  * finest bins of station time that draw at least `COLUMN_PX` wide, so the
  * columns stay apart on a long event and a phone. Each column is its bin's
- * rain per 5 minutes, so the column axis means one thing at every width
- * and its fixed ratio to the total's axis holds its meaning.
+ * rain per 5 minutes, so the column axis means one thing at every width.
  *
  * @param curve - The curve.
  * @param spanMs - The time axis's span.
@@ -405,8 +404,7 @@ export function columnWords(minutes: number): string {
 
 /**
  * Draw an event's chart into a host: its rain as columns and its running
- * total as a line, against the median event, the two axes at the fixed
- * dual ratio.
+ * total as a line, against the median event, each axis fitting its own marks.
  *
  * @param host - The chart element.
  * @param curve - The event's curve.

@@ -261,7 +261,7 @@ def _solar_month(
         return month
     first = iso_day(status.first_day)
     to_date = _window_total(coverage.window(first, coverage.today), totals, coverage)
-    projected, method = _projection(first, totals, coverage)
+    projected, method = _projection(status, totals, coverage)
     return replace(
         month,
         to_date_kwh_m2=to_date,
@@ -271,7 +271,7 @@ def _solar_month(
 
 
 def _projection(
-    first: date, totals: Dict[date, float], coverage: ArchiveCoverage
+    status: GapStatus, totals: Dict[date, float], coverage: ArchiveCoverage
 ) -> Tuple[Optional[float], Optional[str]]:
     """
     The month under way's projected full-month energy.
@@ -282,42 +282,46 @@ def _projection(
     full months over the sum of their days 1..D (summing first, so one odd
     year cannot swing it). With none, by days in the month over D.
 
-    :param first: The month's first day.
+    :param status: The month under way's gap status; its `days` is the
+        month's length.
     :param totals: `_daily_totals`.
     :param coverage: The archive's coverage.
     :return: (kWh per m², method "past_years" or "days_elapsed"); (None, None)
         when D is 0, the days so far are invalid, or the ratio's
         denominator is 0.
     """
+    first = iso_day(status.first_day)
     elapsed = coverage.today.day - 1
     if elapsed == 0:
         return None, None
-    so_far = _window_total(
+    this_days_1_to_d = _window_total(
         coverage.window(first, first + timedelta(days=elapsed - 1)), totals, coverage
     )
-    if so_far is None:
+    if this_days_1_to_d is None:
         return None, None
-    full_sum = part_sum = 0.0
+    past_full_months = past_days_1_to_d = 0.0
     years = 0
     for year in range(coverage.first_day.year, first.year):
         start = date(year, first.month, 1)
-        month = coverage.month(year, first.month)
-        if elapsed > month.days:
+        past_month = coverage.month(year, first.month)
+        if elapsed > past_month.days:
             continue
-        part = coverage.window(start, start + timedelta(days=elapsed - 1))
-        full = _window_total(month, totals, coverage)
-        head = _window_total(part, totals, coverage)
+        past_part = coverage.window(start, start + timedelta(days=elapsed - 1))
+        full = _window_total(past_month, totals, coverage)
+        head = _window_total(past_part, totals, coverage)
         if full is None or head is None:
             continue
-        full_sum += full
-        part_sum += head
+        past_full_months += full
+        past_days_1_to_d += head
         years += 1
     if years == 0:
-        days = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - first
-        return number(so_far * days.days / elapsed), "days_elapsed"
-    if part_sum <= 0:
+        return number(this_days_1_to_d * status.days / elapsed), "days_elapsed"
+    if past_days_1_to_d <= 0:
         return None, None
-    return number(so_far * full_sum / part_sum), "past_years"
+    return (
+        number(this_days_1_to_d * past_full_months / past_days_1_to_d),
+        "past_years",
+    )
 
 
 def _days(totals: Dict[date, float], coverage: ArchiveCoverage) -> SolarDays:
