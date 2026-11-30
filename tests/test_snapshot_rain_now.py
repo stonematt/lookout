@@ -311,7 +311,7 @@ class TestLastThreeHours:
 
         # The gap's three marks, 5 to 15 minutes past gap_start, are missing.
         first = (gap_start - (built - 180 * MINUTE_MS)) // (5 * MINUTE_MS)
-        assert rain[first : first + 3] == (None,) * 3
+        assert rain[first] is rain[first + 1] is rain[first + 2] is None
         assert None not in rain[: first - 1]
 
     def test_none_outside_the_story(self):

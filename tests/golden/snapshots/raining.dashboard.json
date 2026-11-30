@@ -931,7 +931,7 @@
     "event_start_ms": 1767909600000,
     "event_total_in": 0.3,
     "last_3_hours": {
-      "start_ms": 1767907620000,
+      "start_ms": 1767907500000,
       "slot_minutes": 5,
       "rain_in": [
         0.0,
