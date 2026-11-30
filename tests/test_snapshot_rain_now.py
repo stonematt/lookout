@@ -277,6 +277,43 @@ class TestLastThreeHours:
 
         assert all(r is None or 0 <= r <= 0.011 for r in slots.rain_in)
 
+    def test_start_is_a_mark_and_readings_off_the_mark_fill_their_slot(self):
+        # Built at 02:23Z, off the mark: the last slot is the 02:25Z one.
+        # Readings arrive 2 minutes early or late by turns, never on a mark.
+        built = LAST_TIP + 28 * MINUTE_MS
+        archive = scenario_until(at_ms(built + 10 * MINUTE_MS))
+        archive = archive[archive["dateutc"] <= built - 2 * MINUTE_MS].copy()
+        flip = (archive["dateutc"] // (5 * MINUTE_MS)) % 2 * 4 - 2
+        archive["dateutc"] = archive["dateutc"] + flip * MINUTE_MS
+        steady = archive.copy()
+        steady["dateutc"] = steady["dateutc"] - flip * MINUTE_MS
+
+        slots = build(archive, None, at_ms(built)).rain_now.last_3_hours
+        rain = slots.rain_in
+        unshifted = build(steady, None, at_ms(built)).rain_now.last_3_hours
+
+        assert slots.start_ms % (5 * MINUTE_MS) == 0
+        assert slots.start_ms == LAST_TIP + 30 * MINUTE_MS - 180 * MINUTE_MS
+        assert None not in rain[:30]
+        assert round(sum(r or 0.0 for r in rain), 3) == round(
+            sum(r or 0.0 for r in unshifted.rain_in), 3
+        )
+
+    def test_a_gap_of_15_minutes_is_missing_slots(self):
+        built = LAST_TIP + 30 * MINUTE_MS
+        archive = scenario_until(at_ms(built))
+        gap_start = LAST_TIP - 60 * MINUTE_MS
+        keep = (archive["dateutc"] <= gap_start) | (
+            archive["dateutc"] > gap_start + 15 * MINUTE_MS
+        )
+
+        rain = build(archive[keep], None, at_ms(built)).rain_now.last_3_hours.rain_in
+
+        # The gap's three marks, 5 to 15 minutes past gap_start, are missing.
+        first = (gap_start - (built - 180 * MINUTE_MS)) // (5 * MINUTE_MS)
+        assert rain[first] is rain[first + 1] is rain[first + 2] is None
+        assert None not in rain[: first - 1]
+
     def test_none_outside_the_story(self):
         assert after_tip(180, extra_ms=1).rain_now.last_3_hours is None
 
