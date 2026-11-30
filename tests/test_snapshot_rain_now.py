@@ -14,8 +14,12 @@ The SCENARIO station's event 3 rains 0.12 in/h from 22:00Z on 8 Jan to
 tip, and 0.48 in in all.
 """
 
+import pandas as pd
+
 from lookout.core.rain_corrections import correct_counters, detect_carryovers
+from lookout.snapshot.clock import StationClock
 from lookout.snapshot.model import Snapshot
+from lookout.snapshot.rain_now import rain_now
 from tests.fixtures.archive import RainSpell, build_archive
 from tests.snapshot_helpers import (
     EVENT_3_LAST_TIP,
@@ -339,3 +343,45 @@ class TestPublished:
 
     def test_the_context_block_does_not(self):
         assert "rain_now" not in after_tip(30).context()
+
+
+class TestSlotWindowEdge:
+    """The oldest slot takes only the readings that round to its own mark."""
+
+    @staticmethod
+    def _slots(readings):
+        """
+        `rain_now`'s slots for a build at 02:25Z, readings as (time, counter).
+        """
+        stitched = pd.DataFrame(
+            [(ms(when), counter) for when, counter in readings],
+            columns=["dateutc", "dailyrainin"],
+        )
+        clock = StationClock(pd.Timestamp("2026-01-09T02:25:00Z"))
+        return rain_now(stitched, None, None, clock).last_3_hours
+
+    def test_rain_that_rounds_to_the_mark_before_slot_0_adds_nothing(self):
+        # Slot 0 ends on the 23:30Z mark; its rounding edge is 23:27:30Z. A
+        # reading 1 ms before that rounds to the 23:25Z mark, before slot 0.
+        slots = self._slots(
+            [
+                ("2026-01-08T23:00:00Z", 0.10),
+                ("2026-01-08T23:27:29.999Z", 0.15),
+                ("2026-01-09T02:20:00Z", 0.16),
+            ]
+        )
+
+        assert slots.start_ms == ms("2026-01-08T23:25:00Z")
+        assert slots.rain_in[0] is None
+        assert round(sum(r or 0.0 for r in slots.rain_in), 3) == 0.01
+
+    def test_a_reading_on_slot_0s_rounding_edge_fills_slot_0(self):
+        slots = self._slots(
+            [
+                ("2026-01-08T23:00:00Z", 0.10),
+                ("2026-01-08T23:27:30Z", 0.15),
+                ("2026-01-09T02:20:00Z", 0.16),
+            ]
+        )
+
+        assert slots.rain_in[0] == 0.05

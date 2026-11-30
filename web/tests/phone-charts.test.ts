@@ -17,7 +17,7 @@ const react = vi.fn(async () => {});
 vi.mock("plotly.js-dist-min", () => ({ default: { react } }));
 
 import { LABEL_CHAR_PX } from "../src/charts/svg.js";
-import { dualScale } from "../src/charts/dual.js";
+import { COLUMN_MIN_TOP, dualScale } from "../src/charts/dual.js";
 import { columnWords, drawEventChart, rainColumns, timeTicks } from "../src/events/charts.js";
 import { renderOverview } from "../src/overview/index.js";
 import { againstNormal, temperaturePeriods, tenDays } from "../src/overview/temperature.js";
@@ -131,6 +131,41 @@ describe("the event charts", () => {
     expect(notes.map((n) => n.text)).toContain("median 0.36 in");
   });
 
+  it("sizes a long event's column axis so its tallest drawn column sits at a third to a half", async () => {
+    // The Nov 30, 2023 storm's shape: 5.17 in over 8 d 21 h, a steady drizzle
+    // with a few heavier hours.
+    const hours = 8 * 24 + 21;
+    const n = (hours * 60) / 5 + 1;
+    const t_ms = Array.from({ length: n }, (_, i) => START + i * 300_000);
+    const rate = t_ms.map((_, i) => (i % 700 < 24 ? 0.4 : 0.02));
+    let sum = 0;
+    const event_in = rate.map((r) => (sum += r / 12));
+    const scale = 5.17 / sum;
+    const storm = {
+      start_ms: START,
+      t_ms,
+      event_in: event_in.map((v) => v * scale),
+      rate_in_hr: rate.map((r) => r * scale),
+      gap_minutes: t_ms.map(() => null),
+    } as unknown as EventCurve;
+    const host = document.createElement("div");
+    await drawEventChart(host, storm, row({ total_in: 5.17, end_ms: START + hours * HOUR }), {
+      medianIn: 0.36,
+    });
+    const [, data, layout] = react.mock.calls.at(-1) as unknown as [
+      unknown,
+      { type: string; yaxis?: string; y: number[] }[],
+      { yaxis: { range: [number, number] } },
+    ];
+    const bars = data.filter((trace) => trace.type === "bar").at(-1)!;
+    const tallest = Math.max(...bars.y);
+    const top = layout.yaxis.range[1];
+
+    expect(tallest).toBeGreaterThan(0.01);
+    expect(tallest / top).toBeGreaterThanOrEqual(1 / 3 - 1e-9);
+    expect(tallest / top).toBeLessThanOrEqual(0.5 + 1e-9);
+  });
+
   it("draws the rate as columns under the total's line, on one time axis", async () => {
     const [chart] = await draw();
     const bars = chart!.data.filter((t) => t.type === "bar");
@@ -225,26 +260,40 @@ describe("the dual scale", () => {
     expect(0.02 / short.columnTop).toBeLessThanOrEqual(0.5 + 1e-9);
   });
 
-  it("holds the tallest column at or below mid-height, on round ticks of equal count", () => {
+  it("holds the tallest column between a third and a half of the column top", () => {
+    // Every column tick is a multiple of a ladder step: 1, 1.5, 2, 3, 4, 5, 6 or 8 x 10^n.
+    const onLadder = (step: number) =>
+      [1, 1.5, 2, 3, 4, 5, 6, 8].some((m) => {
+        const mantissa = step / 10 ** Math.floor(Math.log10(step));
+        return Math.abs(mantissa - m) < 1e-6 || Math.abs(mantissa - 10) < 1e-6;
+      });
     const round = (v: number) => Number(v.toPrecision(2)) === v;
-    for (const total of [0, 0.05, 0.2, 0.31, 1.7, 5.17, 14]) {
-      for (const column of [0, 0.01, 0.02, 0.03, 0.09, 0.18, 0.5, 1.2]) {
-        for (const steps of [2, 4]) {
+    const totals = [0, 0.05, 0.2, 0.31, 1.7, 5.17, 14, 40];
+    for (const total of totals) {
+      for (const steps of [2, 4]) {
+        for (let column = 0.01; column <= 1.0001; column *= 1.03) {
           const d = dualScale(total, column, steps);
           const label = `${total}/${column}/${steps}`;
-          expect(column, label).toBeLessThanOrEqual(d.columnTop / 2 + 1e-9);
-          expect(d.columnTop, label).toBeGreaterThanOrEqual(0.02);
+          const share = column / d.columnTop;
+          expect(share, label).toBeGreaterThanOrEqual(1 / 3 - 1e-9);
+          expect(share, label).toBeLessThanOrEqual(0.5 + 1e-9);
           expect(d.columnTicks, label).toHaveLength(d.totalTicks.length);
-          expect(d.columnTicks.every(round), label).toBe(true);
+          expect(onLadder(d.columnTicks[1]!), label).toBe(true);
           expect(d.totalTicks.every(round), label).toBe(true);
+        }
+        // Below 0.01 in the top is the floor.
+        for (const column of [0, 0.004, 0.0099]) {
+          const top = dualScale(total, column, steps).columnTop;
+          expect(top, `${total}/${column}`).toBe(dualScale(total, 0.01, steps).columnTop);
+          expect(top, `${total}/${column}`).toBeGreaterThanOrEqual(COLUMN_MIN_TOP);
         }
       }
     }
   });
 
   it("gives a flat or single-tip column an axis to 0.02 in", () => {
-    expect(dualScale(0.3, 0).columnTop).toBe(0.02);
-    expect(dualScale(0.3, 0.01).columnTop).toBe(0.02);
+    expect(dualScale(0.3, 0).columnTop).toBe(COLUMN_MIN_TOP);
+    expect(dualScale(0.3, 0.01).columnTop).toBe(COLUMN_MIN_TOP);
   });
 });
 

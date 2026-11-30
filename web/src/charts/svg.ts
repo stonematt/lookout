@@ -424,6 +424,24 @@ export function yAxis(
   }
 }
 
+/** The steps (times a power of ten) a total axis picks from. */
+const TOTAL_LADDER = [1, 2, 2.5, 5, 10];
+
+/**
+ * The smallest round step at or above `raw`: a ladder rung times a power of
+ * ten.
+ *
+ * @param raw - The step wanted, above 0.
+ * @param ladder - The rungs, ascending, from 1 up to 10.
+ * @param tolerance - How far below a step `raw` may sit and still take it,
+ *   for float error.
+ * @returns The step.
+ */
+export function roundStep(raw: number, ladder: readonly number[], tolerance = 0): number {
+  const power = 10 ** Math.floor(Math.log10(raw));
+  return ladder.map((m) => m * power).find((s) => s >= raw - tolerance) ?? raw;
+}
+
 /**
  * Round ticks from 0 up past `max`.
  *
@@ -433,9 +451,7 @@ export function yAxis(
  */
 export function zeroTicks(max: number, count = 4): number[] {
   const top = max > 0 ? max : 0.1;
-  const raw = top / count;
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? raw;
+  const step = roundStep(top / count, TOTAL_LADDER);
   const ticks = [];
   for (let v = 0; v < top + step - 1e-9; v += step) ticks.push(Math.round(v * 1e6) / 1e6);
   return ticks;
