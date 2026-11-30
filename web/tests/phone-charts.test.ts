@@ -151,7 +151,7 @@ describe("the event charts", () => {
     expect(notes).toContain("2.40 in total");
   });
 
-  it("keeps the two axes at 10:1, tick for tick", async () => {
+  it("gives each axis its own scale on one grid", async () => {
     const [chart] = await draw();
     const left = chart!.layout.yaxis as { range: number[]; tickvals: number[]; ticktext: string[] };
     const right = chart!.layout.yaxis2 as {
@@ -162,8 +162,7 @@ describe("the event charts", () => {
     };
 
     expect(right.side).toBe("right");
-    expect(right.range[1]).toBeCloseTo(left.range[1]! * 10);
-    expect(right.tickvals).toEqual(left.tickvals.map((v) => Number((v * 10).toPrecision(6))));
+    expect(right.tickvals).toHaveLength(left.tickvals.length);
     // Both in inches, the unit on the top tick.
     expect(left.ticktext.at(-1)).toMatch(/ in$/);
     expect(right.ticktext.at(-1)).toMatch(/ in$/);
@@ -214,10 +213,38 @@ describe("the event chart's columns", () => {
 });
 
 describe("the dual scale", () => {
-  it("tops both axes on the larger of the total and ten times the tallest column", () => {
-    expect(dualScale(0.31, 0.02)).toMatchObject({ totalTop: 0.4, columnTop: 0.04 });
-    // A cloudburst: the column sets the scale, the line rescales with it.
-    expect(dualScale(0.2, 0.09)).toMatchObject({ totalTop: 1, columnTop: 0.1 });
+  it("sizes the column axis to the columns, not the total", () => {
+    // A long event: a 5 in total, columns near 0.03 in.
+    const long = dualScale(5.17, 0.03);
+    expect(long.columnTop).toBeGreaterThanOrEqual(0.06);
+    expect(0.03 / long.columnTop).toBeGreaterThanOrEqual(1 / 3 - 1e-9);
+    expect(0.03 / long.columnTop).toBeLessThanOrEqual(0.5 + 1e-9);
+    // A short event still draws readably.
+    const short = dualScale(0.2, 0.02);
+    expect(0.02 / short.columnTop).toBeGreaterThanOrEqual(1 / 3 - 1e-9);
+    expect(0.02 / short.columnTop).toBeLessThanOrEqual(0.5 + 1e-9);
+  });
+
+  it("holds the tallest column at or below mid-height, on round ticks of equal count", () => {
+    const round = (v: number) => Number(v.toPrecision(2)) === v;
+    for (const total of [0, 0.05, 0.2, 0.31, 1.7, 5.17, 14]) {
+      for (const column of [0, 0.01, 0.02, 0.03, 0.09, 0.18, 0.5, 1.2]) {
+        for (const steps of [2, 4]) {
+          const d = dualScale(total, column, steps);
+          const label = `${total}/${column}/${steps}`;
+          expect(column, label).toBeLessThanOrEqual(d.columnTop / 2 + 1e-9);
+          expect(d.columnTop, label).toBeGreaterThanOrEqual(0.02);
+          expect(d.columnTicks, label).toHaveLength(d.totalTicks.length);
+          expect(d.columnTicks.every(round), label).toBe(true);
+          expect(d.totalTicks.every(round), label).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("gives a flat or single-tip column an axis to 0.02 in", () => {
+    expect(dualScale(0.3, 0).columnTop).toBe(0.02);
+    expect(dualScale(0.3, 0.01).columnTop).toBe(0.02);
   });
 });
 

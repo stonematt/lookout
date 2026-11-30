@@ -3,8 +3,7 @@
  * StoppedC, DesktopStopped): the 3 hours ending now, rain every 5 minutes
  * as columns in `rain-bar` (left axis) and the event's running total as a
  * line in `rain-line` (right axis), labelled in place ("0.31 in so far").
- * The two axes keep the dual form's fixed 10:1 ratio and rescale together
- * (`charts/dual.ts`). Under the baseline a bracket: while raining the last
+ * Each axis fits its own marks, on one shared grid (`charts/dual.ts`). Under the baseline a bracket: while raining the last
  * hour and its rain ("last hour 0.08 in"); stopped, the dry stretch from
  * last rain to now ("dry 40 min", #660). Under it the times: the window's
  * start, the event's start, last rain when stopped, and now, any that would
@@ -20,7 +19,7 @@
  *
  * Offers `storyChart`.
  */
-import { DUAL_RATIO, dualScale, dualTickText } from "../charts/dual.js";
+import { dualScale, dualTickText } from "../charts/dual.js";
 import { LABEL_CHAR_PX, drawSized, runs, scale, yTickSteps } from "../charts/svg.js";
 import { make, svgEl } from "../dom.js";
 import { inches, localDay, timeParts } from "../format.js";
@@ -115,7 +114,7 @@ function draw(rain: ToldStory, slots: RainSlots, nowMs: number, width: number): 
   });
   const hatch = svgHatch(svg);
 
-  // The grid: one line per tick, both axes' labels on it (10:1).
+  // The grid: one line per tick, both axes' labels on it.
   const leftText = tickText(dual.columnTicks);
   const rightText = tickText(dual.totalTicks);
   dual.totalTicks.forEach((tick, i) => {
@@ -323,7 +322,6 @@ export function storyChart(
 ): { block: HTMLElement; start: () => void } {
   const block = make("div", "rain-lead-chart");
   block.dataset.part = "chart";
-  block.dataset.ratio = String(DUAL_RATIO);
   const plot = make("div", "rain-lead-plot");
   block.append(plot, legend(rain, nowMs));
   return {
