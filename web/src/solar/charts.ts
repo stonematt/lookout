@@ -510,6 +510,16 @@ export function drawDaySlots(
 }
 
 /**
+ * Whether a month's projection is the pace so far (no past year to go by).
+ *
+ * @param month - The month under way.
+ * @returns True when the projection is "days_elapsed".
+ */
+function atPace(month: SolarMonth): boolean {
+  return month.projection === "days_elapsed";
+}
+
+/**
  * The month under way, in words: what is measured so far and where it is heading.
  *
  * @param month - The month under way, with a projection.
@@ -519,7 +529,7 @@ export function projectionSentence(month: SolarMonth): string {
   const done = month.to_date_kwh_m2 ?? null;
   const head =
     done === null ? monthText(month.key) : `${monthText(month.key)} so far: ${kwhPerM2(done)}`;
-  const pace = month.projection === "days_elapsed" ? " at the pace so far" : "";
+  const pace = atPace(month) ? " at the pace so far" : "";
   return `${head}, on course for about ${kwhPerM2(month.projected_kwh_m2 ?? 0)}${pace}.`;
 }
 
@@ -609,11 +619,12 @@ export function drawYearMonth(
               {
                 x: cx + cell / 2,
                 y: ry + rowH / 2 + 4,
+                // solar-cell-partial is a test hook only: no style targets it.
                 class: "solar-cell-text solar-cell-partial",
                 "data-step": level,
                 "text-anchor": "middle",
               },
-              `${month.projection === "days_elapsed" ? "≈" : ""}${Math.round(done)}+`,
+              `${atPace(month) ? "≈" : ""}${Math.round(done)}+`,
             ),
           );
         }
