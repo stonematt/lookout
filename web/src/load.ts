@@ -7,7 +7,7 @@
  * station without it, answer 404 for a MAC the index lacks, and redirect
  * any other spelling of a MAC to their one URL, so a shared link keeps
  * working. `/stations`, the station index itself, takes no station.
- * `fixture` and `age` are passed on only by a lane server (see
+ * `fixture`, `age` and `variant` are passed on only by a lane server (see
  * `LANE_SERVER`): the deployed functions answer 400 to them.
  */
 import type { CurrentReading, DashboardSnapshot, EventCurveDocument } from "./snapshot.js";
@@ -23,7 +23,7 @@ import { parseStationIndex } from "./stations.js";
 export const LANE_SERVER: boolean = import.meta.env.DEV || import.meta.env.VITE_LANE_SERVER === "1";
 
 const PASSED_ON = ["station"] as const;
-const LANE_PASSED_ON = ["fixture", "age"] as const;
+const LANE_PASSED_ON = ["fixture", "age", "variant"] as const;
 
 /**
  * The URL of a read function, carrying the page's passed-on parameters.

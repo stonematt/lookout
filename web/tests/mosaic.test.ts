@@ -919,6 +919,17 @@ describe("the Wind tile", () => {
     expect(tile("wind").querySelector("svg")).toBeNull();
   });
 
+  it("reads a null direction at a known speed as calm: no arrow, no unit (#635)", () => {
+    const d = doc("dry");
+    Object.assign(d.current, { wind_speed_mph: 0.6, wind_dir_deg: null, wind_gust_mph: 1.1 });
+    renderOverview(panel, parseDashboard(d));
+
+    expect(value("wind")).toBe("calm");
+    expect(delta("wind")).toBe("gusts to 1.1 mph");
+    expect(tile("wind").textContent).not.toMatch(/from the|0\.6/);
+    expect(tile("wind").querySelector("svg")).toBeNull();
+  });
+
   it("keeps a gust over a calm speed, and any non-zero speed as before (#598)", () => {
     const d = doc("dry");
     Object.assign(d.current, { wind_speed_mph: 0, wind_gust_mph: 3 });

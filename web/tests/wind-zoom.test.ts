@@ -245,6 +245,17 @@ describe("the live wind sentence", () => {
     expect(render("rose", snapshot).querySelectorAll(".wind-rose .wind-now-dot")).toHaveLength(1);
   });
 
+  it("says calm on a null direction at a known speed, and draws no now dot (#635)", () => {
+    const snapshot = parsed("seasoned");
+    snapshot.current.wind_speed_mph = 0.6;
+    snapshot.current.wind_dir_deg = null;
+    snapshot.current.wind_gust_mph = 0;
+    expect(words(render("now", snapshot))).toBe("Calm.");
+    expect(render("rose", snapshot).querySelectorAll(".wind-rose .wind-now-dot")).toHaveLength(0);
+    snapshot.current.wind_dir_deg = 112;
+    expect(words(render("now", snapshot))).toBe("From the ESE, gusts to 0.0 mph.");
+  });
+
   it("says what is not known, never zero", () => {
     const snapshot = parsed("dry");
     snapshot.current.wind_speed_mph = null;
