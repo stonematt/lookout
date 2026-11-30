@@ -125,6 +125,21 @@ def test_normalize_dedup_keeps_last():
     assert list(out["v"]) == ["second", "third"]
 
 
+def test_normalize_dedup_keeps_last_input_row_among_many_duplicates():
+    """The last input row of a duplicate `dateutc` wins, whatever the size."""
+    base = _ms(2024)
+    # Out-of-order stamps, each appearing three times; `tag` records input order.
+    stamps = [base + ((i * 7919) % 400) * INTERVAL_MS for i in range(1200)]
+    df = pd.DataFrame({"dateutc": stamps, "tag": range(len(stamps))})
+
+    out = normalize(df)
+
+    expected = df.groupby("dateutc")["tag"].max()
+    assert out["dateutc"].is_monotonic_increasing
+    assert out["dateutc"].tolist() == expected.index.tolist()
+    assert out["tag"].tolist() == expected.tolist()
+
+
 def test_normalize_dedup_only_does_not_warn(caplog):
     df = pd.DataFrame({"dateutc": [_ms(2025, 1, 1)] * 3 + [_ms(2025, 1, 2)] * 2})
 
