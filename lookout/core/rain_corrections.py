@@ -191,7 +191,9 @@ def correct_counters(df: pd.DataFrame, corrections: List[Dict]) -> pd.DataFrame:
         logger.info(f"Applied daily correction: {c['affected_date']} = -{amt:.3f}\"")
 
         # Weekly: through Saturday (week resets Sunday)
-        week_end = (affected_ts + pd.offsets.Week(weekday=5)).date()
+        # Saturday on or after the date (Week(weekday=5) skips a Saturday on)
+        days_to_saturday = (5 - affected_ts.weekday()) % 7
+        week_end = (affected_ts + pd.Timedelta(days=days_to_saturday)).date()
         mask = (dates >= affected) & (dates <= week_end)
         df.loc[mask, "weeklyrainin"] -= amt
         logger.info(

@@ -668,14 +668,8 @@ class TestCorrectionPeriods:
         assert set(daily.values()) <= {0.0, 0.5}
 
     @mock.patch("lookout.core.rain_corrections.read_catalog")
-    def test_a_saturday_carryover_also_takes_the_following_week(self, read_catalog):
-        """
-        Held finding: a Saturday carryover over-corrects the next week.
-
-        The week is closed with `Week(weekday=5)`, which moves a Saturday on to
-        the next Saturday, so Sunday to Saturday after it lose the carryover
-        from `weeklyrainin` although the counter reset on Sunday.
-        """
+    def test_a_saturday_carryover_stays_in_that_saturday(self, read_catalog):
+        """A Saturday carryover reduces `weeklyrainin` on that Saturday only."""
         rows = [
             ("2024-12-21 12:00", 5),  # Sat: affected
             ("2024-12-22 12:00", 5),  # Sun: reset
@@ -688,9 +682,28 @@ class TestCorrectionPeriods:
 
         assert weekly == {
             "2024-12-21": 0.5,
-            "2024-12-22": 0.5,
-            "2024-12-28": 0.5,
+            "2024-12-22": 0.0,
+            "2024-12-28": 0.0,
             "2024-12-29": 0.0,
+        }
+
+    @mock.patch("lookout.core.rain_corrections.read_catalog")
+    def test_a_midweek_carryover_runs_through_that_saturday(self, read_catalog):
+        rows = [
+            ("2024-12-17 12:00", 5),  # Tue: before
+            ("2024-12-18 12:00", 5),  # Wed: affected
+            ("2024-12-21 12:00", 5),  # Sat: week end
+            ("2024-12-22 12:00", 5),  # Sun: reset
+        ]
+        result = self.corrected(rows, stored([("2024-12-18", 0.5)]), read_catalog)
+
+        weekly = self.drop_by_date(result, "weeklyrainin")
+
+        assert weekly == {
+            "2024-12-17": 0.0,
+            "2024-12-18": 0.5,
+            "2024-12-21": 0.5,
+            "2024-12-22": 0.0,
         }
 
     @mock.patch("lookout.core.rain_corrections.read_catalog")
