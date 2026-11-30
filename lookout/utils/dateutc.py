@@ -129,8 +129,8 @@ def _normalize_full(df: pd.DataFrame, *, min_ms: int = POST_2020_MS) -> pd.DataF
         1. Coerce `dateutc` to int64 epoch ms UTC. Accepts numeric or
            datetime64 input at any unit, naive (read as UTC) or tz-aware.
         2. Drop rows whose `dateutc` is null, <= 0, or < ``min_ms``.
-        3. De-duplicate on `dateutc` (keep last).
-        4. Sort ascending.
+        3. Sort ascending, stably, so equal stamps keep input order.
+        4. De-duplicate on `dateutc`, keeping the last input row.
 
     Empty input or input lacking a `dateutc` column returns an empty
     DataFrame without raising.
@@ -180,7 +180,7 @@ def _normalize_full(df: pd.DataFrame, *, min_ms: int = POST_2020_MS) -> pd.DataF
         )
 
     out = (
-        valid.sort_values("dateutc")
+        valid.sort_values("dateutc", kind="stable")
         .drop_duplicates(subset="dateutc", keep="last")
         .reset_index(drop=True)
     )
