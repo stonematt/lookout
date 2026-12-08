@@ -17,6 +17,12 @@ Commands:
                     backs up and saves. --dry-run fetches and writes
                     nothing. Exits 1, nothing saved, when the merge changed
                     nothing.
+    fill-history    Fill the archive back to the earliest reading Ambient
+                    holds (#755): find it, fetch every reading from it up
+                    to the archive's first, across gaps of any length, and
+                    merge them through the archive store, which backs up
+                    and saves and only adds. --dry-run reports the span
+                    and row count it would add and writes nothing.
     coverage        Samples per hour per day, as a text grid (--days N).
     status          The archive's newest record against the device's live
                     reading, and the lag between them.
@@ -43,10 +49,13 @@ anything is written. Day windows end at the archive's newest record,
 not the wall clock, so a stalled station still shows its last good days.
 Exit status: 0 done, 1 refused or failed.
 
-A command that saves (fill-gap without --dry-run, energy-catalog --save
-without --dry-run, event-catalog --save) is an archive writer: it takes the
-archive-writer lock (#244) before any work, and exits 1 naming the lock file
-when another writer holds it. Every other command runs regardless.
+A command that saves (fill-gap without --dry-run, fill-history,
+energy-catalog --save without --dry-run, event-catalog --save) is an
+archive writer: it takes the archive-writer lock (#244) before any work,
+and exits 1 naming the lock file when another writer holds it.
+`fill-history --dry-run` takes the lock too: it holds months of readings in
+memory and must not overlap a refresh run (#294). Every other command runs
+regardless.
 """
 
 import argparse
@@ -368,6 +377,52 @@ def cmd_fill_gap(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_fill_history(args: argparse.Namespace) -> int:
+    """
+    Fill the archive back to the earliest reading Ambient holds (#755).
+
+    Finds the earliest reading (`find_earliest_reading`), fetches every
+    reading from it up to the archive's first (`fetch_history_span`, the
+    forward fill), and merges the ones before the archive's first through
+    the archive store: it takes the backup first and only adds.
+
+    :param args: Parsed arguments.
+    :return: The exit status: 0 when filled, dry-run or nothing to add.
+    :raises AmbientRequestError: If an Ambient request failed; nothing saved.
+    :raises CatchupStalled: If the fill fell short of the archive's first
+        reading; nothing saved.
+    """
+    device = get_station_device(resolve_station(args.bucket, args.station))
+    session = archive_store.open(args.bucket, device["macAddress"])
+    first_ms = int(session.archive["dateutc"].min())
+    emit(f"Archive starts {to_utc(first_ms):{STAMP}} UTC.")
+
+    earliest_ms = awn.find_earliest_reading(device, first_ms)
+    if earliest_ms >= first_ms:
+        emit("Ambient holds no reading before the archive's first. Nothing to add.")
+        return 0
+    emit(f"Ambient's earliest reading: {to_utc(earliest_ms):{STAMP}} UTC.")
+
+    fetched = awn.fetch_history_span(device, earliest_ms, first_ms)
+    older = fetched[fetched["dateutc"] < first_ms]
+    newest = to_utc(older["dateutc"].max())
+    span_text = (
+        f"{len(older)} readings, {to_utc(earliest_ms):{STAMP}} to "
+        f"{newest:{STAMP}} UTC"
+    )
+    if args.dry_run:
+        emit(f"Would add {span_text}.")
+        emit("Dry run: nothing written.")
+        return 0
+
+    report = session.merge(older)
+    emit(
+        f"Added {span_text}: merged {report.added} added, {report.filled} "
+        f"filled, {report.updated} updated; archive backed up and saved."
+    )
+    return 0
+
+
 def cmd_coverage(args: argparse.Namespace) -> int:
     """
     Print samples per hour per day.
@@ -598,13 +653,17 @@ def cmd_event_recheck(args: argparse.Namespace) -> int:
 
 def saves(args: argparse.Namespace) -> bool:
     """
-    Whether this command line saves the archive or a catalog.
+    Whether this command line takes the archive-writer lock.
 
     :param args: Parsed arguments.
-    :return: True for an archive writer run with its save flag.
+    :return: True for an archive writer run with its save flag, and for
+        `fill-history` with or without `--dry-run`.
     """
     if args.command == "fill-gap":
         return not args.dry_run
+    if args.command == "fill-history":
+        # Its dry run holds months of readings in memory too (#294).
+        return True
     if args.command == "energy-catalog":
         return args.save and not args.dry_run
     if args.command == "event-catalog":
@@ -639,6 +698,15 @@ def build_parser() -> argparse.ArgumentParser:
     fill.add_argument("--start", help="Gap start, ISO time, UTC")
     fill.add_argument("--end", help="Gap end, ISO time, UTC")
     fill.add_argument("--dry-run", action="store_true", help="Fetch and write nothing")
+
+    history = command(
+        "fill-history",
+        cmd_fill_history,
+        "Fill the archive back to Ambient's earliest reading, then save it",
+    )
+    history.add_argument(
+        "--dry-run", action="store_true", help="Report what it would add; write nothing"
+    )
 
     cover = command("coverage", cmd_coverage, "Samples per hour per day")
     cover.add_argument("--days", type=int, default=DEFAULT_COVERAGE_DAYS)

@@ -11,21 +11,24 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable, List, Optional, Tuple
 
 import pandas as pd
 import pytest
 
+from lookout.api import ambient_client
 from lookout.api import awn_controller as awn
 from lookout.cli import diagnostics
 from lookout.core import rain_corrections
 from lookout.core.rain_events import RainEventCatalog
 from lookout.storage import storj
 from lookout.utils.archive_lock import hold_archive_lock
-from tests.fixtures.ambient import devices_body, to_ambient_records
+from tests.fixtures.ambient import FakeResponse, devices_body, to_ambient_records
 from tests.fixtures.archive import (
     FAKE_MAC,
     SCENARIO,
+    Gap,
     RainSpell,
     build_archive,
     scenario_archive,
@@ -164,6 +167,8 @@ class TestStationFlag:
             ["last-record"],
             ["fill-gap", "--index", "0"],
             ["fill-gap", "--index", "0", "--dry-run"],
+            ["fill-history"],
+            ["fill-history", "--dry-run"],
             ["energy-catalog", "--save"],
             ["event-catalog", "--save"],
         ],
@@ -695,11 +700,111 @@ class TestEventRecheck:
         assert station.keys() == keys
 
 
+# ---------- fill-history: back to Ambient's earliest reading (#755) ----------
+
+
+# Ambient holds readings from here, before the archive's first; a 60-hour
+# gap in between is longer than a page's 24 hours.
+EARLIEST = "2025-12-10T00:00:00Z"
+OLD_GAP = Gap("2025-12-15T00:00:00Z", "2025-12-17T12:00:00Z")
+
+
+def older_history() -> pd.DataFrame:
+    """
+    What Ambient holds before the SCENARIO archive starts.
+
+    :return: Readings from `EARLIEST` to the archive's first, `OLD_GAP` out.
+    """
+    return build_archive(EARLIEST, SCENARIO.start, gaps=[OLD_GAP])
+
+
+class TestFillHistory:
+    def test_adds_every_reading_back_to_the_earliest_across_a_long_gap(
+        self, seed, capsys
+    ):
+        older = older_history()
+        station = seed(history=pd.concat([scenario_archive(), older]))
+
+        status, out = run(["fill-history"], capsys)
+
+        assert status == 0, out
+        assert f"Added {len(older)} readings, 2025-12-10 00:00 to" in out
+        stored = station.stored()
+        assert set(stored["dateutc"]) == set(older["dateutc"]) | set(
+            station.archive["dateutc"]
+        )
+        # The archive keeps every reading it held, unchanged.
+        first = int(station.archive["dateutc"].min())
+        kept = stored[stored["dateutc"] >= first].sort_values("dateutc")
+        pd.testing.assert_frame_equal(
+            kept.reset_index(drop=True)[station.archive.columns],
+            station.archive.sort_values("dateutc").reset_index(drop=True),
+            check_dtype=False,
+        )
+        assert BACKUP_KEY in station.keys()
+
+    def test_dry_run_reports_the_span_and_count_and_writes_nothing(self, seed, capsys):
+        older = older_history()
+        station = seed(history=pd.concat([scenario_archive(), older]))
+        keys = station.keys()
+
+        status, out = run(["fill-history", "--dry-run"], capsys)
+
+        assert status == 0, out
+        newest = pd.Timestamp(SCENARIO.start) - pd.Timedelta(minutes=5)
+        assert (
+            f"Would add {len(older)} readings, 2025-12-10 00:00 to "
+            f"{newest:%Y-%m-%d %H:%M} UTC" in out
+        )
+        assert "Dry run: nothing written." in out
+        assert station.keys() == keys
+        assert len(station.stored()) == len(station.archive)
+
+    def test_an_archive_already_at_the_earliest_reading_adds_nothing(
+        self, seed, capsys
+    ):
+        station = seed(history=scenario_archive())
+        keys = station.keys()
+
+        status, out = run(["fill-history"], capsys)
+
+        assert status == 0, out
+        assert "Nothing to add" in out
+        assert station.keys() == keys
+
+    def test_a_failed_request_saves_nothing(self, seed, capsys, monkeypatch):
+        older = older_history()
+        station = seed(history=pd.concat([scenario_archive(), older]))
+        keys = station.keys()
+        replay = station.replay
+        fill_pages = []
+
+        def failing(url, params=None, **kw):
+            if int((params or {}).get("limit", 0)) > 1:
+                fill_pages.append(params)
+                if len(fill_pages) == 3:
+                    response = FakeResponse({"error": "server error"})
+                    response.status_code = 500
+                    return response
+            return replay(url, params, **kw)
+
+        monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=failing))
+
+        status, out = run(["fill-history"], capsys)
+
+        assert status == 1
+        assert "fill-history failed" in out
+        assert station.keys() == keys
+        assert len(station.stored()) == len(station.archive)
+
+
 # ---------- the archive-writer lock (#244) ----------
 
 
 WRITERS = [
     ["fill-gap", "--index", "1"],
+    ["fill-history"],
+    ["fill-history", "--dry-run"],  # it holds months of readings (#294)
     ["energy-catalog", "--save"],
     ["event-catalog", "--save"],
 ]
