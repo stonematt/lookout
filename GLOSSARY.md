@@ -77,10 +77,11 @@ lists. It has its own `schema_version`, outside the snapshot's
 
 ### default station
 
-The first station in the station inventory, shown when no station is
-chosen: Lookout Post. A job that works on one station and is not told which
-works on the default station (`station_inventory.resolve_station`); there
-is no pinned MAC.
+The station used when none is chosen. For a job that works on one station
+and is not told which, it is the first station in the station inventory:
+Lookout Post (`station_inventory.resolve_station`); there is no pinned MAC.
+For a site, it is the first station that site shows. A site set to show
+only some of the station index has its own default station.
 
 ### station selector
 
