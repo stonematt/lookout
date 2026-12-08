@@ -123,11 +123,11 @@ def test_replay_serves_the_ambient_client(ambient_replay):
     page = ambient_client.get_device_history_raw(FAKE_MAC, limit=5)
     assert [r["dateutc"] for r in page] == stamps[:5]
 
-    # endDate is exclusive: the next page starts just past the last one.
+    # endDate is inclusive: the next page starts at the last one's reading.
     older = ambient_client.get_device_history_raw(
         FAKE_MAC, limit=3, end_date=page[-1]["dateutc"]
     )
-    assert [r["dateutc"] for r in older] == stamps[5:8]
+    assert [r["dateutc"] for r in older] == stamps[4:7]
 
     assert ambient_client.get_device_history_raw("AA:AA:AA:AA:AA:AA") == []
 

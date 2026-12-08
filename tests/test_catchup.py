@@ -712,9 +712,10 @@ class TestPaging:
         after_outage.run(pages=1)
 
         stored = after_outage.stored()
-        assert len(stored) == len(after_outage.archive) + PAGE_ROWS
+        # `endDate` is inclusive: the page also holds its end reading.
+        assert len(stored) == len(after_outage.archive) + PAGE_ROWS + 1
         assert int(stored["dateutc"].max()) == (
-            ms(OUTAGE_START) + (PAGE_ROWS - 1) * FIVE_MIN_MS
+            ms(OUTAGE_START) + PAGE_ROWS * FIVE_MIN_MS
         )
 
 
@@ -982,6 +983,9 @@ class TestLongOutage:
 
     def test_catchup_crosses_a_288_hour_outage_in_one_run(self, catchup_station):
         station = self.seed(catchup_station, "2026-01-14T12:00:00Z")
+        # The older page model: the real 24-hour window cannot be walked back
+        # over an outage this long (#753).
+        station.replay.page_window_ms = None
 
         station.run()
 

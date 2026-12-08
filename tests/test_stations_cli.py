@@ -309,24 +309,49 @@ class TestAddBuilds:
         raw = storj.read_df_from_s3(BUCKET, NEW_ARCHIVE_KEY, file_type="parquet")
         assert raw["dateutc"].is_monotonic_decreasing
 
-    def test_pages_back_from_now_until_ambient_has_nothing_older(self, account, capsys):
+    def test_finds_the_earliest_reading_then_pages_forward_to_the_newest(
+        self, account, capsys
+    ):
         acct = account()
 
         run(["add", NEW_MAC], capsys)
 
         calls = acct.history_calls()
-        # Three days of 5-minute readings: three full pages, then an empty one.
-        assert len(calls) == 4
-        assert "endDate" not in calls[0]
-        newest_first = sorted(acct.history["dateutc"], reverse=True)
-        for page, call in enumerate(calls[1:], start=1):
-            assert call["endDate"] == newest_first[page * 288 - 1]
+        probes = [c for c in calls if c["limit"] == 1]
+        pages = [c for c in calls if c["limit"] != 1]
+        # The bisect: about twenty one-reading probes, none before Ambient's
+        # 2017 floor (an earlier endDate answers 404 date-invalid).
+        assert 15 <= len(probes) <= 45
+        assert all(c["endDate"] >= stations.awn.EARLIEST_PROBE_MS for c in probes)
+        # The forward fill then runs from the earliest reading, oldest first.
+        ends = [c["endDate"] for c in pages]
+        assert ends == sorted(ends)
+        assert ends[0] > int(acct.history["dateutc"].min())
+        assert ends[-1] <= int(acct.history["dateutc"].max()) + 24 * 3600 * 1000
 
-    def test_crosses_a_gap_in_the_history(self, account, capsys):
+    @pytest.mark.parametrize(
+        "gaps",
+        [
+            [Gap("2026-01-02", "2026-01-04")],  # over 24 hours
+            [Gap("2026-01-02", "2026-01-09")],  # seven days
+            [Gap("2026-01-02", "2026-01-04"), Gap("2026-01-12", "2026-01-19")],
+        ],
+    )
+    def test_crosses_a_gap_in_the_history(self, account, capsys, gaps):
+        history = build_archive("2026-01-01", "2026-01-25", gaps=gaps)
+        account(history=history)
+
+        status, _ = run(["add", NEW_MAC], capsys)
+
+        assert status == 0
+        stored = storj.load_archive(BUCKET, NEW_MAC)
+        assert stored["dateutc"].tolist() == sorted(history["dateutc"].tolist())
+
+    def test_a_history_that_begins_with_a_long_gap_before_its_first_reading(
+        self, account, capsys
+    ):
         history = build_archive(
-            "2026-01-01",
-            "2026-01-08",
-            gaps=[Gap("2026-01-02", "2026-01-06")],
+            "2026-01-01", "2026-01-10", gaps=[Gap("2026-01-01", "2026-01-05")]
         )
         account(history=history)
 
@@ -334,29 +359,23 @@ class TestAddBuilds:
 
         assert status == 0
         stored = storj.load_archive(BUCKET, NEW_MAC)
-        assert len(stored) == len(history)
-        assert stored["dateutc"].min() == history["dateutc"].min()
+        assert stored["dateutc"].tolist() == sorted(history["dateutc"].tolist())
 
-    def test_an_inclusive_end_date_still_ends_the_walk(
-        self, account, capsys, monkeypatch
+    def test_the_search_ends_at_the_stations_last_reading_not_now(
+        self, account, capsys
     ):
-        """Were Ambient's `endDate` inclusive, each page would repeat its end."""
-        acct = account()
-        replay = acct.replay
-
-        def inclusive(url: str, params: Optional[Dict] = None, **kw: object) -> object:
-            params = dict(params or {})
-            if url.endswith(NEW_MAC) and params.get("endDate") is not None:
-                params["endDate"] = int(params["endDate"]) + 1
-            return replay(url, params, **kw)
-
-        monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=inclusive))
+        """The bisect ends at `lastData`, not at the (much later) present."""
+        history = build_archive("2026-01-01", "2026-01-03")
+        acct = account(history=history)
+        assert acct.replay.devices[1]["lastData"]["dateutc"] == int(
+            history["dateutc"].max()
+        )
 
         status, _ = run(["add", NEW_MAC], capsys)
 
         assert status == 0
         stored = storj.load_archive(BUCKET, NEW_MAC)
-        assert stored["dateutc"].tolist() == sorted(acct.history["dateutc"].tolist())
+        assert stored["dateutc"].tolist() == sorted(history["dateutc"].tolist())
 
     def test_an_unreadable_history_page_fails_the_add(
         self, account, capsys, monkeypatch
@@ -371,6 +390,33 @@ class TestAddBuilds:
             return replay(url, params, **kw)
 
         monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=garbled))
+
+        status, out = run(["add", NEW_MAC], capsys)
+
+        assert status == 1
+        assert "add failed" in out
+        assert NEW_ARCHIVE_KEY not in acct.keys()
+        assert acct.inventory() == [FAKE_MAC]
+
+    def test_a_failed_page_in_the_forward_fill_fails_the_add_with_nothing_written(
+        self, account, capsys, monkeypatch
+    ):
+        history = build_archive(
+            "2026-01-01", "2026-01-12", gaps=[Gap("2026-01-03", "2026-01-06")]
+        )
+        acct = account(history=history)
+        acct.store_inventory([FAKE_MAC])
+        replay = acct.replay
+
+        def failing(url: str, params: Optional[Dict] = None, **kw: object) -> object:
+            if url.endswith(NEW_MAC) and (params or {}).get("limit", 1) != 1:
+                replay.calls.append(("/devices/" + NEW_MAC, dict(params)))
+                response = FakeResponse({"error": "server error"})
+                response.status_code = 500
+                return response
+            return replay(url, params, **kw)
+
+        monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=failing))
 
         status, out = run(["add", NEW_MAC], capsys)
 
@@ -401,7 +447,6 @@ class TestAddBuilds:
 
         assert status == 0
         gets = [i for i, (kind, _) in enumerate(timeline) if kind == "get"]
-        assert len(gets) == 5  # the device list, then four history pages
         starts = [0] + [index + 1 for index in gets[:-1]]
         for start, index in zip(starts, gets):
             between = timeline[start:index]

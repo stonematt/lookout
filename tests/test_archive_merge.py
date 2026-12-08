@@ -499,10 +499,10 @@ class TestGapSeekAcrossAnOutage:
             "2026-01-05 20:30:00+00:00",  # archive rows only
             "2026-01-05 20:35:00+00:00",  # from 23:55 + 5 min: nothing new
             "2026-01-06 17:25:00+00:00",  # one page on; back at 17:00
-            "2026-01-07 14:00:00+00:00",  # paging forward from 17:20 + 5 min
+            "2026-01-07 14:05:00+00:00",  # paging forward from 17:25 + 5 min
         ]
         newest = result["dateutc"].max()
-        assert newest == ms("2026-01-07T13:55:00Z")
+        assert newest == ms("2026-01-07T14:05:00Z")
         held = truth[truth.dateutc <= newest]
         assert set(result["dateutc"]) == set(held["dateutc"])
 
@@ -517,6 +517,10 @@ class TestGapSeekAcrossAnOutage:
         """
         archive, truth, end = outage(hours, after_days=1)
         serve(ambient_replay, truth)
+        # The older model, where a page holds the `limit` readings before its
+        # end however far back they lie: Ambient's real 24-hour page window
+        # cannot be crossed backward over an outage this long (#753).
+        ambient_replay.page_window_ms = None
 
         result = since_last_archive(device, archive, pages=20, end_date=end)
 
@@ -616,8 +620,9 @@ class TestHistorySinceLastArchive:
 
         assert result["dateutc"].is_unique
         assert result["dateutc"].is_monotonic_decreasing
-        # One page of 250 records, four of which the archive already had.
-        assert len(result) == len(archive) + 246
+        # One page of 250 records, four of which the archive already had;
+        # `endDate` is inclusive, so the page also holds its end reading.
+        assert len(result) == len(archive) + 247
         # Every row the archive had is still there, unchanged.
         kept = result[result.dateutc < ms("2026-01-08T00:00:00Z")]
         pd.testing.assert_frame_equal(
@@ -646,8 +651,9 @@ class TestHistorySinceLastArchive:
 
         result = since_last_archive(device, archive, end_date=end_date)
 
-        # The page ends at cursor + 1235 minutes, 2026-01-08T20:25Z at the last row.
-        assert result["dateutc"].max() == ms("2026-01-08T20:25:00Z")
+        # The page ends at cursor + 1235 minutes, 2026-01-08T20:30Z at the
+        # last row, and `endDate` is inclusive.
+        assert result["dateutc"].max() == ms("2026-01-08T20:30:00Z")
 
     def test_archive_already_at_end_date_merges_one_page_ending_now(
         self, fake_s3, ambient_replay, device
@@ -655,6 +661,8 @@ class TestHistorySinceLastArchive:
         full = week(gaps=())
         archive = full[full.dateutc < ms("2026-01-11T07:00:00Z")]
         serve(ambient_replay, full)
+        # The station is live "now": the real clock's page holds its newest rows.
+        ambient_replay.page_window_ms = None
 
         result = since_last_archive(
             device, archive, end_date=pd.Timestamp("2026-01-10T00:00:00Z")

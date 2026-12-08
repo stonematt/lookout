@@ -124,8 +124,9 @@ Then add each one you want, by its MAC:
 python -m lookout.cli.stations add <MAC>
 ```
 
-`add` builds the station's first archive from Ambient's history, paging back
-until Ambient has no older readings. This takes a while for a station with
+`add` builds the station's first archive from Ambient's history: it finds
+the earliest reading Ambient holds, then pages forward from it, across any gap.
+This takes a while for a station with
 years of data. The first station you add is the default station, the one the
 site shows first. The stations are kept in a station inventory on your bucket
 ([ADR-0006](docs/adr/0006-station-inventory-on-storj-written-by-hand.md)).

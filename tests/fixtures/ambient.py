@@ -8,9 +8,13 @@ archive in the three hours after the real slice ends (see
 
 `AmbientReplay` stands in for `requests.get` inside
 `lookout.api.ambient_client`. `/devices` returns the devices body;
-`/devices/{mac}` returns history records with `dateutc < endDate` (when
-given), newest first, at most `limit` of them: the first device's from
-`history`, any other's from `histories[mac]`. An unknown MAC returns `[]`.
+`/devices/{mac}` returns history records, newest first, at most `limit` of
+them: the first device's from `history`, any other's from `histories[mac]`.
+It models the real page window (probed 2026-12-08): a page holds only the
+readings in the 24 hours up to `endDate`, inclusive, so an `endDate` more
+than 24 hours past a gap's last reading returns an empty page whatever the
+`limit`. Without `endDate` the page ends at the newest reading. An unknown
+MAC returns `[]`.
 Every call is kept in `calls` as `(path, params)`.
 
 `to_ambient_records(df)` and `devices_body(last_data)` turn archive rows (real
@@ -28,6 +32,9 @@ import pandas as pd
 from tests.fixtures.archive import FAKE_MAC, STATION_TZ
 
 AMBIENT_DIR = Path(__file__).parent / "ambient"
+
+# A history page holds only the readings in this long a window up to endDate.
+PAGE_WINDOW_MS = 24 * 3600 * 1000
 
 
 # Columns the archive carries that Ambient's history endpoint does not send.
@@ -133,6 +140,10 @@ class AmbientReplay:
     :param devices: The `/devices` body; defaults to the recorded one.
     :param history: History records for the first device; defaults to the
         recorded ones. Any order; they are served newest first.
+
+    `page_window_ms` is the span a page holds up to its `endDate`; set it to
+    None for the older model, where a page holds the `limit` readings before
+    `endDate` however far back they lie.
     """
 
     def __init__(
@@ -145,6 +156,7 @@ class AmbientReplay:
         self.history = sorted(records, key=lambda r: r["dateutc"], reverse=True)
         # Other devices' history, by MAC, served as given (newest first).
         self.histories: Dict[str, List[Dict]] = {}
+        self.page_window_ms: Optional[int] = PAGE_WINDOW_MS
         self.calls: List[Tuple[str, Dict]] = []
 
     def __call__(
@@ -171,5 +183,9 @@ class AmbientReplay:
             return FakeResponse([])
         if params.get("endDate") is not None:
             end = int(params["endDate"])
-            records = [r for r in records if r["dateutc"] < end]
+            records = [r for r in records if r["dateutc"] <= end]
+            if self.page_window_ms is not None:
+                records = [
+                    r for r in records if r["dateutc"] > end - self.page_window_ms
+                ]
         return FakeResponse(records[: int(params.get("limit", 288))])
