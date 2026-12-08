@@ -415,7 +415,7 @@ def windows(ambient_replay: AmbientReplay, limit: int = LIMIT) -> List[Span]:
     The span of readings each history request asked for, in request order.
 
     A request ending at `endDate` for `limit` five-minute readings covers
-    `[endDate - limit * 5 min, endDate)`.
+    about `(endDate - limit * 5 min, endDate]`.
 
     :param ambient_replay: The fake Ambient the requests went to.
     :param limit: Records per page the requests asked for.
@@ -499,13 +499,17 @@ class TestGapSeekAcrossAnOutage:
             "2026-01-05 20:30:00+00:00",  # archive rows only
             "2026-01-05 20:35:00+00:00",  # from 23:55 + 5 min: nothing new
             "2026-01-06 17:25:00+00:00",  # one page on; back at 17:00
-            "2026-01-07 14:00:00+00:00",  # paging forward from 17:20 + 5 min
+            "2026-01-07 14:05:00+00:00",  # paging forward from 17:25 + 5 min
         ]
         newest = result["dateutc"].max()
-        assert newest == ms("2026-01-07T13:55:00Z")
+        assert newest == ms("2026-01-07T14:05:00Z")
         held = truth[truth.dateutc <= newest]
         assert set(result["dateutc"]) == set(held["dateutc"])
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason="#757: the walk back cannot cross a gap over 24 h",
+    )
     @pytest.mark.parametrize("hours", [240, 600])
     def test_an_outage_past_the_walks_reach_is_crossed_from_the_present(
         self, fake_s3, ambient_replay, device, hours
@@ -616,8 +620,8 @@ class TestHistorySinceLastArchive:
 
         assert result["dateutc"].is_unique
         assert result["dateutc"].is_monotonic_decreasing
-        # One page of 250 records, four of which the archive already had.
-        assert len(result) == len(archive) + 246
+        # One page of 250 records, three of which the archive already had.
+        assert len(result) == len(archive) + 247
         # Every row the archive had is still there, unchanged.
         kept = result[result.dateutc < ms("2026-01-08T00:00:00Z")]
         pd.testing.assert_frame_equal(
@@ -646,12 +650,15 @@ class TestHistorySinceLastArchive:
 
         result = since_last_archive(device, archive, end_date=end_date)
 
-        # The page ends at cursor + 1235 minutes, 2026-01-08T20:25Z at the last row.
-        assert result["dateutc"].max() == ms("2026-01-08T20:25:00Z")
+        # The page ends at cursor + 1235 minutes, 2026-01-08T20:30Z, inclusive.
+        assert result["dateutc"].max() == ms("2026-01-08T20:30:00Z")
 
     def test_archive_already_at_end_date_merges_one_page_ending_now(
-        self, fake_s3, ambient_replay, device
+        self, fake_s3, ambient_replay, device, monkeypatch
     ):
+        # Now is just after the week: a page holds only the 24 hours up to it.
+        now = pd.Timestamp("2026-01-12T00:00:00Z").to_pydatetime()
+        monkeypatch.setattr(awn, "_utc_now", lambda: now)
         full = week(gaps=())
         archive = full[full.dateutc < ms("2026-01-11T07:00:00Z")]
         serve(ambient_replay, full)

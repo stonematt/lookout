@@ -12,8 +12,9 @@ Commands:
     add   Add one station. It must be on the account and not in the
           inventory. Then it gets an archive: one stored for the MAC is
           adopted as it is, never rewritten; with none stored, the first
-          archive is built from Ambient's history, paging back from now
-          until Ambient returns no older readings, and created through the
+          archive is built from Ambient's history, from the earliest
+          reading Ambient holds forward to the newest across gaps of any
+          length (#753), and created through the
           archive store (`archive_store.open` adopts, `archive_store.create`
           builds; a failed read is never taken for no archive). The
           inventory is backed up before the archive step, so a failed

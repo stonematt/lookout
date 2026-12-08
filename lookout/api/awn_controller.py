@@ -18,6 +18,9 @@ Functions:
 - get_device_history_to_date: Fetch records ending at a given timestamp.
 - get_device_history_from_date: Fetch records starting from a timestamp.
 - fetch_since_last_archive: Fetch Ambient's readings since the archive's newest.
+- find_earliest_reading: The time of the earliest reading Ambient holds.
+- fetch_history_span: Every reading Ambient holds between two readings,
+  by forward fill, across gaps of any length.
 - fetch_full_history: Every reading Ambient holds for a device, for the
   station's first archive.
 - fill_archive_gap: Fetch Ambient's readings for one archive gap.
@@ -56,6 +59,17 @@ logger = app_logger(__name__)
 
 # Constants
 sec_in_hour = 3600 * 1000
+
+# A history page holds only the readings in the 24 hours up to its
+# `endDate`, inclusive (probed 2026-12-08, #753).
+PAGE_WINDOW_MS = 24 * 3600 * 1000
+# Ambient answers an `endDate` before about 2017-01-01 with 404
+# `date-invalid`; the earliest-reading search keeps its low bound here.
+EARLIEST_END_DATE_MS = int(pd.Timestamp("2017-01-02", tz="UTC").value // 1_000_000)
+# Day windows an empty probe of the earliest-reading search also asks.
+LOOK_BACK_WINDOWS = 7
+# Days per chunk of a history fill.
+HISTORY_CHUNK_DAYS = 30
 
 # Local cache configuration
 DATA_DIR = Path(__file__).parent.parent.parent / "data"
@@ -291,7 +305,11 @@ def get_device_history_to_date(
 
 
 def get_device_history_from_date(
-    device, start_date, limit=288, end_date: Optional[datetime] = None
+    device,
+    start_date,
+    limit=288,
+    end_date: Optional[datetime] = None,
+    strict: bool = False,
 ) -> pd.DataFrame:
     """
     Fetches a page of data for the device starting from the specified date.
@@ -300,7 +318,9 @@ def get_device_history_from_date(
     :param start_date: The datetime to start fetching data from.
     :param limit: The number of records to fetch.
     :param end_date: Optional datetime to stop fetching at (exclusive).
+    :param strict: Raise on a failed request instead of returning empty.
     :return: A DataFrame with the fetched data.
+    :raises AmbientRequestError: If `strict` and the request failed.
     """
     mac = device["macAddress"]
     if not isinstance(mac, str):
@@ -331,7 +351,9 @@ def get_device_history_from_date(
         current_time.tzinfo,
     )
 
-    return get_device_history_to_date(device, end_date=end_ms, limit=limit)
+    return get_device_history_to_date(
+        device, end_date=end_ms, limit=limit, strict=strict
+    )
 
 
 def seek_over_time_gap(
@@ -375,6 +397,7 @@ def _cross_long_gap(
     limit: int,
     budget: int,
     sleep: bool = False,
+    strict: bool = False,
 ) -> pd.DataFrame:
     """
     Cross a gap the forward walk gave up on, by walking back from `now_utc`.
@@ -394,6 +417,7 @@ def _cross_long_gap(
     :param limit: Records per page.
     :param budget: Most pages the walk may fetch.
     :param sleep: Wait a second before each page (Ambient's rate limit).
+    :param strict: Raise on a failed request instead of reading it as empty.
     :return: The readings after `known_max_ms`; empty when there are none.
     :raises CatchupStalled: If the budget runs out, or a page comes back
         empty, before the walk reaches `known_max_ms`: saving what it found
@@ -405,7 +429,9 @@ def _cross_long_gap(
     for _ in range(budget):
         if sleep:
             time.sleep(1)
-        page = get_device_history_to_date(device, end_date=end_ms, limit=limit)
+        page = get_device_history_to_date(
+            device, end_date=end_ms, limit=limit, strict=strict
+        )
         if page.empty:
             if found.empty:
                 return found
@@ -428,42 +454,193 @@ def _cross_long_gap(
     )
 
 
-def fetch_full_history(device: dict, limit: int = 288) -> pd.DataFrame:
+def find_earliest_reading(
+    device: dict,
+    newest_ms: int,
+    floor_ms: int = EARLIEST_END_DATE_MS,
+    look_back_windows: int = LOOK_BACK_WINDOWS,
+) -> int:
+    """
+    The time of the earliest reading Ambient holds for a device.
+
+    Bisects on `endDate` with one-reading pages (#753). A page holds only
+    the readings in the 24 hours up to its `endDate`, inclusive, so an empty
+    page alone cannot tell "before the first reading" from "inside a gap".
+    An empty probe therefore also asks the `look_back_windows` day windows
+    before it (never below the low bound already known empty): a probe that
+    lands in a gap up to that many days long still finds the readings
+    before it. A gap longer than that, under a probe, would end the search
+    at the gap's far side; the callers report the span they found.
+
+    :param device: The station's `/devices` entry.
+    :param newest_ms: The time of a reading Ambient holds (the high bound).
+    :param floor_ms: The low bound, epoch ms; Ambient answers an `endDate`
+        before about 2017-01-01 with 404 `date-invalid`.
+    :param look_back_windows: Day windows an empty probe also asks.
+    :return: The earliest reading's `dateutc`, epoch ms; at `floor_ms`'s
+        window when Ambient holds readings that far back.
+    :raises AmbientRequestError: If a request failed.
+    """
+    at_floor = _reading_in_windows(device, floor_ms, floor_ms - 1, 0)
+    if at_floor is not None:
+        logger.warning(
+            f"Ambient holds readings at the search floor "
+            f"{pd.to_datetime(floor_ms, unit='ms', utc=True)}; searching no lower."
+        )
+        return at_floor
+    lo, hi = floor_ms, newest_ms
+    probes = 0
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        found = _reading_in_windows(device, mid, lo, look_back_windows)
+        probes += 1
+        if found is None:
+            lo = mid
+        else:
+            hi = found
+    logger.info(
+        f"Earliest reading: {pd.to_datetime(hi, unit='ms', utc=True)} "
+        f"({probes} probes)"
+    )
+    return hi
+
+
+def _reading_in_windows(
+    device: dict, end_ms: int, stop_ms: int, windows: int
+) -> Optional[int]:
+    """
+    A reading in the day window ending at `end_ms`, or in the ones before it.
+
+    :param device: The station's `/devices` entry.
+    :param end_ms: The first window's `endDate`, epoch ms.
+    :param stop_ms: Ask no window ending at or before this time.
+    :param windows: Day windows to ask after the first.
+    :return: The `dateutc` of a reading found; None when every window was
+        empty.
+    :raises AmbientRequestError: If a request failed.
+    """
+    for k in range(windows + 1):
+        window_end = end_ms - k * PAGE_WINDOW_MS
+        if k and window_end <= stop_ms:
+            break
+        page = get_device_history_to_date(
+            device, end_date=window_end, limit=1, strict=True
+        )
+        if not page.empty:
+            return int(page["dateutc"].min())
+    return None
+
+
+def fetch_history_span(
+    device: dict,
+    start_ms: int,
+    end_ms: int,
+    limit: int = 250,
+    chunk_days: int = HISTORY_CHUNK_DAYS,
+) -> pd.DataFrame:
+    """
+    Every reading Ambient holds from one reading to another, by forward fill.
+
+    Walks forward with the forward fill (`fetch_since_last_archive`), the
+    path the refresh run and catchup use, in chunks of `chunk_days` so the
+    readings gathered in memory are merged once per chunk, not once per
+    page. Each chunk's seek budget covers the whole chunk, so a gap of any
+    length is crossed forward, one page window at a time (#753). Requests
+    are strict: a failed one raises, never reads as a gap.
+
+    :param device: The station's `/devices` entry.
+    :param start_ms: The first reading's `dateutc`, epoch ms.
+    :param end_ms: The last reading's `dateutc`, epoch ms.
+    :param limit: Readings per page.
+    :param chunk_days: Days per chunk.
+    :return: The readings from `start_ms` to `end_ms`, both included, raw,
+        newest first, one row per `dateutc`.
+    :raises AmbientRequestError: If a request failed.
+    :raises CatchupStalled: If the walk did not reach the reading at
+        `end_ms`: saving would leave the history short.
+    """
+    if start_ms >= end_ms:
+        page = get_device_history_to_date(device, end_date=end_ms, limit=1, strict=True)
+        return page.reset_index(drop=True)
+
+    chunk_ms = chunk_days * PAGE_WINDOW_MS
+    # A page moves the cursor about `limit` readings; allow for short ones.
+    step_ms = (limit - 10) * 5 * 60 * 1000
+    chunks = []
+    cursor_ms = start_ms
+    while cursor_ms < end_ms:
+        chunk_end = min(cursor_ms + chunk_ms, end_ms)
+        pages = int((chunk_end - cursor_ms) / step_ms * 1.5) + 10
+        fetched = fetch_since_last_archive(
+            device,
+            pd.DataFrame({"dateutc": [cursor_ms]}),
+            limit=limit,
+            pages=pages,
+            end_date=chunk_end,
+            strict=True,
+            max_gap_probes=pages + 1,
+        )
+        if not fetched.empty:
+            inside = (fetched["dateutc"] >= start_ms) & (
+                fetched["dateutc"] <= chunk_end
+            )
+            chunks.append(fetched[inside])
+        logger.info(
+            f"History span: to {pd.to_datetime(chunk_end, unit='ms', utc=True)}, "
+            f"+{len(chunks[-1]) if chunks else 0} rows"
+        )
+        cursor_ms = chunk_end
+
+    if not chunks:
+        found = pd.DataFrame()
+    else:
+        found = (
+            pd.concat(chunks, ignore_index=True)
+            .drop_duplicates(subset="dateutc", keep="last")
+            .sort_values("dateutc", ascending=False, kind="stable")
+            .reset_index(drop=True)
+        )
+    if found.empty or int(found["dateutc"].max()) < end_ms:
+        reached = (
+            pd.to_datetime(int(found["dateutc"].max()), unit="ms", utc=True)
+            if not found.empty
+            else "nothing"
+        )
+        raise CatchupStalled(
+            f"History fill reached {reached}, short of the reading at "
+            f"{pd.to_datetime(end_ms, unit='ms', utc=True)}"
+        )
+    return found
+
+
+def fetch_full_history(device: dict, limit: int = 250) -> pd.DataFrame:
     """
     Every reading Ambient holds for a device: the station's first archive.
 
-    Pages back from now, each page ending at the previous page's oldest
-    reading, until Ambient returns no older readings. A gap in the history
-    costs nothing: a page holds the `limit` readings before its end, however
-    far back they lie. Only readings strictly older than the page's end are
-    kept, so the walk ends whether Ambient's `endDate` is exclusive or
-    inclusive. Each page goes through the Ambient client, which waits a
-    second before every request (the throttle), and is strict: a failed
-    request raises rather than reading as the end of the history, so a
-    transient error never cuts the first archive short.
+    Finds the newest reading (one page, no `endDate`) and the earliest
+    (`find_earliest_reading`), then fills forward between them
+    (`fetch_history_span`), crossing gaps of any length (#753). A page
+    holds only the 24 hours up to its `endDate`, so the walk back from now
+    this replaced ended at the first gap over 24 hours. Every request is
+    strict: a failed one raises rather than reading as the end of the
+    history, so a transient error never cuts the first archive short.
 
     :param device: The station's `/devices` entry.
-    :param limit: Records per page (Ambient's maximum is 288).
-    :return: The readings, raw (as pages come back), oldest page last;
-        empty when Ambient holds none.
-    :raises AmbientRequestError: If a page request failed.
+    :param limit: Readings per page of the forward fill.
+    :return: The readings, raw, newest first; empty when Ambient holds none.
+    :raises AmbientRequestError: If a request failed.
+    :raises CatchupStalled: If the forward fill fell short of the newest
+        reading.
     """
-    pages = []
-    end_ms: Optional[int] = None
-    while True:
-        page = get_device_history_to_date(
-            device, end_date=end_ms, limit=limit, strict=True
-        )
-        if end_ms is not None and not page.empty:
-            page = page[page["dateutc"] < end_ms]
-        if page.empty:
-            break
-        pages.append(page)
-        end_ms = int(page["dateutc"].min())
-    logger.info(f"Full history: {len(pages)} page(s)")
-    if not pages:
+    latest = get_device_history_to_date(device, limit=1, strict=True)
+    if latest.empty:
+        logger.info("Full history: Ambient holds no readings")
         return pd.DataFrame()
-    return pd.concat(pages, ignore_index=True)
+    newest_ms = int(latest["dateutc"].max())
+    earliest_ms = find_earliest_reading(device, newest_ms)
+    found = fetch_history_span(device, earliest_ms, newest_ms, limit)
+    logger.info(f"Full history: {len(found)} readings")
+    return found
 
 
 def _utc_now():
@@ -499,13 +676,17 @@ def _advance_cursor_from_page(new_data: pd.DataFrame, now_utc: datetime) -> date
 
 
 def _fetch_and_validate_page(
-    device: dict, cursor_dt: datetime, limit: int, interim_df: pd.DataFrame
+    device: dict,
+    cursor_dt: datetime,
+    limit: int,
+    interim_df: pd.DataFrame,
+    strict: bool = False,
 ):
     """
     Fetch one page and decide whether it progresses the timeline.
     Returns: (new_data_df, progressed_bool)
     """
-    new_data, ok = fetch_device_data(device, cursor_dt, limit)
+    new_data, ok = fetch_device_data(device, cursor_dt, limit, strict=strict)
     if not ok or new_data.empty:
         logger.debug("No new data fetched.")
         return pd.DataFrame(), False
@@ -517,7 +698,9 @@ def _fetch_and_validate_page(
     return new_data, True
 
 
-def _first_page_catchup_to_now(device: dict, limit: int) -> pd.DataFrame:
+def _first_page_catchup_to_now(
+    device: dict, limit: int, strict: bool = False
+) -> pd.DataFrame:
     """
     If we hit the 'future' guard before getting any interim data,
     pull one page ending at 'now' so we at least land on the latest snapshot.
@@ -526,7 +709,7 @@ def _first_page_catchup_to_now(device: dict, limit: int) -> pd.DataFrame:
     logger.info(
         f"First-page future guard tripped; pulling one page ending at now ({end_ms})."
     )
-    df = get_device_history_to_date(device, end_date=end_ms, limit=limit)
+    df = get_device_history_to_date(device, end_date=end_ms, limit=limit, strict=strict)
     if df.empty:
         logger.info("First-page catch-up returned no data.")
     return df
@@ -539,6 +722,8 @@ def fetch_since_last_archive(
     pages: int = 10,
     sleep: bool = False,
     end_date: Optional[datetime] = None,
+    strict: bool = False,
+    max_gap_probes: int = 10,
 ) -> pd.DataFrame:
     """
     Fetch Ambient's readings from the archive's newest reading forward.
@@ -560,10 +745,19 @@ def fetch_since_last_archive(
     :param pages: Most pages to fetch.
     :param sleep: Wait a second before each page (Ambient's rate limit).
     :param end_date: Stop paging at this time instead of now.
+    :param strict: Raise on a failed request instead of reading it as a
+        gap. A caller building history passes True, so a failure never
+        leaves a hole.
+    :param max_gap_probes: Empty probes the forward seek makes before it
+        hands the gap to `_cross_long_gap`. Each probe steps about 20.8 h
+        (at 250 readings a page), so a large value crosses a long gap
+        forward. Ambient's pages hold only the 24 hours up to their end, so
+        the forward seek is the walk that crosses a gap over 24 hours (#753).
     :return: The fetched readings, raw, newest first; empty when there were
         none or the archive is empty or has no `dateutc`.
     :raises CatchupStalled: If Ambient holds readings past a gap that the
         pages left could not cross.
+    :raises AmbientRequestError: If `strict` and a request failed.
     """
     if not validate_archive(archive_df):
         return pd.DataFrame()
@@ -596,7 +790,7 @@ def fetch_since_last_archive(
         # Stop if we've hit the future or past end bound
         if _should_stop_for_future(last_date_utc, now_utc):
             if interim_df.empty:
-                first_page = _first_page_catchup_to_now(device, limit)
+                first_page = _first_page_catchup_to_now(device, limit, strict)
                 if not first_page.empty:
                     interim_df = combine_interim_data(interim_df, first_page)
                     log_page_quality(
@@ -606,14 +800,14 @@ def fetch_since_last_archive(
 
         page_label = f"Page {page+1}/{pages} fetched"
         new_data, progressed = _fetch_and_validate_page(
-            device, last_date_utc, limit, interim_df
+            device, last_date_utc, limit, interim_df, strict
         )
         if progressed:
             log_page_quality(new_data, page_label)
 
         if not progressed:
             last_date, gap_attempts, exit_flag = seek_over_time_gap(
-                last_date, gap_attempts, limit
+                last_date, gap_attempts, limit, max_gap_probes
             )
             if exit_flag:
                 held = int(archive_df["dateutc"].max())
@@ -622,7 +816,13 @@ def fetch_since_last_archive(
                 # At least one page, so a still-silent station is told
                 # apart from a stall even when the probes used every page.
                 crossed = _cross_long_gap(
-                    device, held, now_utc, limit, max(1, pages - page - 1), sleep
+                    device,
+                    held,
+                    now_utc,
+                    limit,
+                    max(1, pages - page - 1),
+                    sleep,
+                    strict,
                 )
                 if not crossed.empty:
                     interim_df = combine_interim_data(interim_df, crossed)
@@ -757,16 +957,23 @@ def validate_archive(archive_df):
     return True
 
 
-def fetch_device_data(device, last_date, limit, label="Fetched data"):
-    """Fetch historical data for a device starting from a given date."""
+def fetch_device_data(device, last_date, limit, label="Fetched data", strict=False):
+    """
+    Fetch historical data for a device starting from a given date.
+
+    A failed request reads as an empty page, unless `strict`: then it raises,
+    so a caller building history never takes a failure for a gap.
+    """
     try:
-        new_data = get_device_history_from_date(device, last_date, limit)
+        new_data = get_device_history_from_date(device, last_date, limit, strict=strict)
         # after a successful fetch (before freshness check)
         log_page_quality(new_data, label)
 
         if new_data.empty:
             return pd.DataFrame(), False
         return new_data, True
+    except AmbientRequestError:
+        raise
     except Exception as e:
         logger.error(f"Error fetching data: {e}")
         return pd.DataFrame(), False

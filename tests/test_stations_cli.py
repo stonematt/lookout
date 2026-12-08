@@ -16,6 +16,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import pandas as pd
 import pytest
 
+import lookout.api.awn_controller as awn
 from lookout.api import ambient_client
 from lookout.cli import stations
 from lookout.storage import station_inventory, storj
@@ -309,18 +310,20 @@ class TestAddBuilds:
         raw = storj.read_df_from_s3(BUCKET, NEW_ARCHIVE_KEY, file_type="parquet")
         assert raw["dateutc"].is_monotonic_decreasing
 
-    def test_pages_back_from_now_until_ambient_has_nothing_older(self, account, capsys):
+    def test_finds_the_earliest_reading_then_fills_forward(self, account, capsys):
         acct = account()
 
         run(["add", NEW_MAC], capsys)
 
         calls = acct.history_calls()
-        # Three days of 5-minute readings: three full pages, then an empty one.
-        assert len(calls) == 4
+        # The newest reading first (no endDate), then one-reading probes for
+        # the earliest, never before the date Ambient rejects (#753).
         assert "endDate" not in calls[0]
-        newest_first = sorted(acct.history["dateutc"], reverse=True)
-        for page, call in enumerate(calls[1:], start=1):
-            assert call["endDate"] == newest_first[page * 288 - 1]
+        assert calls[0]["limit"] == 1
+        ends = [call["endDate"] for call in calls[1:]]
+        assert min(ends) >= awn.EARLIEST_END_DATE_MS
+        # About 40 probes; an empty one also asks up to 7 earlier day windows.
+        assert len(calls) < 150
 
     def test_crosses_a_gap_in_the_history(self, account, capsys):
         history = build_archive(
@@ -337,26 +340,23 @@ class TestAddBuilds:
         assert len(stored) == len(history)
         assert stored["dateutc"].min() == history["dateutc"].min()
 
-    def test_an_inclusive_end_date_still_ends_the_walk(
-        self, account, capsys, monkeypatch
-    ):
-        """Were Ambient's `endDate` inclusive, each page would repeat its end."""
-        acct = account()
-        replay = acct.replay
-
-        def inclusive(url: str, params: Optional[Dict] = None, **kw: object) -> object:
-            params = dict(params or {})
-            if url.endswith(NEW_MAC) and params.get("endDate") is not None:
-                params["endDate"] = int(params["endDate"]) + 1
-            return replay(url, params, **kw)
-
-        monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=inclusive))
+    def test_crosses_a_gap_of_more_than_a_week(self, account, capsys):
+        """A page holds 24 hours, so a 9-day gap is crossed by the forward seek."""
+        history = build_archive(
+            "2025-12-20",
+            "2026-01-14",
+            gaps=[
+                Gap("2025-12-22T06:00", "2025-12-23T12:00"),
+                Gap("2026-01-01", "2026-01-10"),
+            ],
+        )
+        account(history=history)
 
         status, _ = run(["add", NEW_MAC], capsys)
 
         assert status == 0
         stored = storj.load_archive(BUCKET, NEW_MAC)
-        assert stored["dateutc"].tolist() == sorted(acct.history["dateutc"].tolist())
+        assert stored["dateutc"].tolist() == sorted(history["dateutc"].tolist())
 
     def test_an_unreadable_history_page_fails_the_add(
         self, account, capsys, monkeypatch
@@ -401,7 +401,7 @@ class TestAddBuilds:
 
         assert status == 0
         gets = [i for i, (kind, _) in enumerate(timeline) if kind == "get"]
-        assert len(gets) == 5  # the device list, then four history pages
+        assert len(gets) > 5  # the device list, the search, the fill
         starts = [0] + [index + 1 for index in gets[:-1]]
         for start, index in zip(starts, gets):
             between = timeline[start:index]
@@ -517,6 +517,33 @@ class TestFailedBackfill:
                 response = FakeResponse({"error": "server error"})
                 response.status_code = 500
                 return response
+            return replay(url, params, **kw)
+
+        monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=failing))
+
+        status, out = run(["add", NEW_MAC], capsys)
+
+        assert status == 1
+        assert "add failed" in out
+        assert NEW_ARCHIVE_KEY not in acct.keys()
+        assert acct.inventory() == [FAKE_MAC]
+
+    def test_a_failed_fill_page_is_not_read_as_a_gap(
+        self, account, capsys, monkeypatch
+    ):
+        """A failure after the search, in the forward fill, still adds nothing."""
+        acct = account()
+        acct.store_inventory([FAKE_MAC])
+        replay = acct.replay
+        fill_pages = []
+
+        def failing(url: str, params: Optional[Dict] = None, **kw: object) -> object:
+            if url.endswith(NEW_MAC) and int((params or {}).get("limit", 0)) > 1:
+                fill_pages.append(params)
+                if len(fill_pages) == 2:
+                    response = FakeResponse({"error": "server error"})
+                    response.status_code = 500
+                    return response
             return replay(url, params, **kw)
 
         monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=failing))
