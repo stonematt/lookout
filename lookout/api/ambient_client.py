@@ -19,11 +19,18 @@ read a failed request as an empty page by default; with `strict=True` they
 raise `AmbientRequestError` instead, for a caller that must not mistake a
 failure for "no older readings" (the first archive's backfill).
 
+Every request has a connect and a read timeout (`REQUEST_TIMEOUT`), so a
+stalled connection fails instead of holding the archive-writer lock. The keys
+travel as query params and a connection error's text carries the full URL, so
+a failed request is re-raised as `AmbientRequestError` naming the endpoint and
+MAC with the keys redacted, and nothing from the original error is chained.
+
 Requires:
 - Secrets AMBIENT_ENDPOINT, AMBIENT_API_KEY, AMBIENT_APPLICATION_KEY, read via
   lookout.secrets_loader.get_secret on each request, never at import.
 """
 
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -39,6 +46,51 @@ from lookout.storage.storj import StorageReadError
 from lookout.utils.log_util import app_logger
 
 logger = app_logger(__name__)
+
+
+# (connect, read) seconds for every Ambient request.
+REQUEST_TIMEOUT = (10.0, 30.0)
+
+_KEY_PARAM = re.compile(r"(apiKey|applicationKey)=[^&\s'\"]*", re.IGNORECASE)
+
+
+def _redact(text: str) -> str:
+    """
+    Remove the API and application keys from text.
+
+    :param text: Text that may hold a request URL or a key value.
+    :return: The text with key query params and key values masked.
+    """
+    text = _KEY_PARAM.sub(r"\1=***", text)
+    for name in ("AMBIENT_API_KEY", "AMBIENT_APPLICATION_KEY"):
+        try:
+            value = get_secret(name)
+        except Exception:
+            continue
+        if value:
+            text = text.replace(value, "***")
+    return text
+
+
+def _get(url: str, params: Dict, what: str) -> "requests.Response":
+    """
+    GET one Ambient URL with the timeout, failing without leaking the keys.
+
+    :param url: The request URL, without query.
+    :param params: Query params, keys included.
+    :param what: What is being fetched, for the error (endpoint and MAC).
+    :return: The response.
+    :raises AmbientRequestError: On a timeout or connection error, with the
+        keys masked and the original exception not chained.
+    """
+    failure = None
+    try:
+        return requests.get(url, params=params, timeout=REQUEST_TIMEOUT)
+    except Exception as e:
+        failure = f"{type(e).__name__}: {_redact(str(e))}"
+    # Raised outside the handler so no traceback chains the original error,
+    # whose text holds the full URL.
+    raise AmbientRequestError(f"{what} failed: {failure}")
 
 
 def _base_url() -> str:
@@ -70,14 +122,15 @@ def get_devices() -> List[Dict]:
     """
     Retrieve the list of devices associated with the API keys.
 
-    :return: List of device dicts.
+    :return: List of device dicts; `[]` on an HTTP error.
+    :raises AmbientRequestError: On a timeout or connection error.
     """
     url = f"{_base_url()}/devices"
     params = _auth_params()
     time.sleep(1)
-    resp = requests.get(url, params=params)
+    resp = _get(url, params, "device list fetch (/devices)")
     if resp.status_code != 200:
-        logger.error(f"Device list failed: {resp.status_code} {resp.text}")
+        logger.error(f"Device list failed: {resp.status_code} {_redact(resp.text)}")
         return []
     return resp.json()
 
@@ -184,9 +237,11 @@ def get_device_history(
     except AmbientRequestError:
         raise
     except Exception as e:
-        logger.exception(f"Error during device history fetch: {e}")
+        logger.error(f"Error during device history fetch: {_redact(str(e))}")
         if strict:
-            raise AmbientRequestError(f"history for {mac} unreadable: {e}") from e
+            raise AmbientRequestError(
+                f"history for {mac} unreadable: {_redact(str(e))}"
+            ) from None
         return pd.DataFrame()
 
 
@@ -221,7 +276,7 @@ def get_device_history_raw(
     for attempt in range(3):
         try:
             time.sleep(1)  # Ambient API rate limit: 1 request/second
-            resp = requests.get(url, params=params)
+            resp = _get(url, params, f"history fetch for {mac} (/devices/{mac})")
             if resp.status_code == 429:
                 logger.warning(
                     f"Rate limited (429) on history fetch. Retrying in 1s... attempt {attempt + 1}/3"
@@ -229,16 +284,21 @@ def get_device_history_raw(
                 time.sleep(1)
                 continue
             if resp.status_code != 200:
-                logger.error(f"History fetch failed: {resp.status_code} {resp.text}")
+                logger.error(
+                    f"History fetch failed: {resp.status_code} {_redact(resp.text)}"
+                )
                 return _history_failed(
                     strict, f"history fetch for {mac} failed: {resp.status_code}"
                 )
             return resp.json()
-        except AmbientRequestError:
-            raise
-        except Exception as e:
+        except AmbientRequestError as e:
             logger.error(f"Request error while fetching raw history: {e}")
-            return _history_failed(strict, f"history fetch for {mac} failed: {e}")
+            return _history_failed(strict, str(e))
+        except Exception as e:
+            logger.error(f"Request error while fetching raw history: {_redact(str(e))}")
+            return _history_failed(
+                strict, f"history fetch for {mac} failed: {_redact(str(e))}"
+            )
 
     logger.error("Exceeded retry attempts after 429 errors")
     return _history_failed(strict, f"history fetch for {mac} rate limited 3 times")

@@ -390,7 +390,9 @@ def _fake_ambient(history: pd.DataFrame, tz: str) -> Tuple[Dict, List[Dict[str, 
     }
     history_requests: List[Dict[str, Any]] = []
 
-    def get(url: str, params: Optional[Dict[str, Any]] = None) -> SimpleNamespace:
+    def get(
+        url: str, params: Optional[Dict[str, Any]] = None, **_: object
+    ) -> SimpleNamespace:
         """Ambient's answer to one request.
 
         :param url: The request URL. :param params: Its query parameters."""
