@@ -108,7 +108,9 @@ chmod 600 ~/.config/lookout/secrets.toml
 
 Fill in the Ambient keys and the storage keys. Every name can also be set as an
 env var of the same name (`AMBIENT_API_KEY`, `STORJ_ENDPOINT_URL`, ...), and an
-env var wins over the file.
+env var wins over the file. Stations on more than one Ambient account take
+named accounts, each a name and an API key, sharing the one application key:
+see `[[ambient_accounts]]` and `AMBIENT_ACCOUNTS` in `secrets.example.toml`.
 
 ### 3. Add your stations
 

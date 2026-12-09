@@ -14,11 +14,12 @@ their module, `from tests.test_catchup import catchup_station`, seed the
 station the same way, then run the refresh command instead of `.run()`.
 """
 
+import copy
 import datetime as dt
 import runpy
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 import pytest
@@ -30,9 +31,12 @@ from lookout.storage import storj
 from lookout.storage.station_inventory import INVENTORY_KEY
 from lookout.utils.archive_lock import hold_archive_lock
 from tests.fixtures.ambient import (
+    KURT_KEY,
+    MATT_KEY,
     AmbientReplay,
     devices_body,
     load_history,
+    on_two_accounts,
     to_ambient_records,
 )
 from tests.fixtures.archive import (
@@ -1062,3 +1066,82 @@ class TestArchiveWriterLock:
 
         with hold_archive_lock():
             pass
+
+
+# ---------- --station and named accounts (#749) ----------
+
+
+OTHER_MAC = "00:11:22:33:44:77"
+
+
+def history_requests(station: CatchupStation) -> List[Tuple[str, Optional[str]]]:
+    """
+    Each history request's path and API key, in order.
+
+    :param station: The station after a run.
+    :return: `(path, apiKey)` per `/devices/{mac}` call.
+    """
+    return [
+        (path, params.get("apiKey"))
+        for path, params in station.replay.calls
+        if path != "/devices"
+    ]
+
+
+class TestStationOnTheSecondAccount:
+    """
+    `--station` catches up a station other than the default one; on named
+    accounts, its history is fetched with the key of the account listing it.
+    """
+
+    @pytest.fixture
+    def two_accounts(
+        self,
+        catchup_station: Callable[..., CatchupStation],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> CatchupStation:
+        """
+        The fixture station on `matt` and a copy of it, `OTHER_MAC`, on
+        `kurt`; both in the inventory, with the same archive and history.
+
+        :return: The seeded fixture station.
+        """
+        station = catchup_station()
+        (first,) = station.replay.devices
+        other = copy.deepcopy(first)
+        other["macAddress"], other["info"] = OTHER_MAC, {"name": "Other"}
+        station.replay.devices = [first, other]
+        station.replay.histories = {OTHER_MAC: station.replay.history}
+        storj.save_df_to_s3(station.archive, BUCKET, f"{OTHER_MAC}.parquet")
+        seed_inventory(FAKE_MAC, OTHER_MAC)
+        on_two_accounts(monkeypatch, station.replay, [FAKE_MAC], [OTHER_MAC])
+        return station
+
+    def test_station_catches_up_that_station_with_its_account_s_key(
+        self, two_accounts, monkeypatch, capsys, caplog
+    ):
+        station = two_accounts
+        first_before = station.stored()
+        monkeypatch.setattr(
+            "sys.argv",
+            ["catchup.py", "--bucket", BUCKET, "--station", OTHER_MAC.lower()],
+        )
+
+        with caplog.at_level("INFO"):
+            runpy.run_module("lookout.cli.catchup", run_name="__main__")
+
+        other = station.stored(f"{OTHER_MAC}.parquet")
+        assert len(other) == len(station.archive) + RECORDED_ROWS
+        assert_frame_equal(station.stored(), first_before)
+        assert set(history_requests(station)) == {(f"/devices/{OTHER_MAC}", KURT_KEY)}
+        out = capsys.readouterr()
+        for key in (MATT_KEY, KURT_KEY):
+            assert key not in caplog.text + out.out + out.err
+
+    def test_without_station_the_default_station_is_caught_up(self, two_accounts):
+        station = two_accounts
+
+        station.run()
+
+        assert len(station.stored()) == len(station.archive) + RECORDED_ROWS
+        assert set(history_requests(station)) == {(f"/devices/{FAKE_MAC}", MATT_KEY)}

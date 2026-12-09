@@ -24,7 +24,14 @@ from lookout.core import rain_corrections
 from lookout.core.rain_events import RainEventCatalog
 from lookout.storage import storj
 from lookout.utils.archive_lock import hold_archive_lock
-from tests.fixtures.ambient import FakeResponse, devices_body, to_ambient_records
+from tests.fixtures.ambient import (
+    KURT_KEY,
+    MATT_KEY,
+    FakeResponse,
+    devices_body,
+    on_two_accounts,
+    to_ambient_records,
+)
 from tests.fixtures.archive import (
     FAKE_MAC,
     SCENARIO,
@@ -209,6 +216,33 @@ class TestStationFlag:
         assert status == 0
         assert "Dry run" in out
         assert "No gap" not in out
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            ["status"],
+            ["last-record"],
+            ["fill-gap", "--index", "0", "--dry-run"],
+        ],
+    )
+    def test_a_station_on_the_second_account_is_found_there(
+        self, seed, capsys, caplog, monkeypatch, argv
+    ):
+        # Named accounts (#749): Salmon Run is on `kurt`, the second account.
+        station = seed()
+        with_second_station(station)
+        on_two_accounts(monkeypatch, station.replay, [FAKE_MAC], [SECOND_MAC])
+
+        status, out = run([*argv, "--station", SECOND_MAC], capsys)
+
+        assert status == 0
+        assert f"Station {SECOND_MAC}" in out or "Dry run" in out
+        assert [params["apiKey"] for _, params in station.replay.calls] == [
+            MATT_KEY,
+            KURT_KEY,
+        ]
+        for key in (MATT_KEY, KURT_KEY):
+            assert key not in out and key not in caplog.text
 
 
 class TestFillGap:
@@ -873,3 +907,21 @@ class TestAwnControllerDiagnostic:
         assert "Found 2 device(s)" in text
         assert f"({FAKE_MAC})" in text
         assert f"({SECOND_MAC})" in text
+
+    def test_it_names_each_device_s_account_and_each_failed_one(
+        self, seed, caplog, monkeypatch
+    ):
+        # Named accounts (#749): `kurt`'s key is refused; `matt` still lists.
+        station = seed()
+        with_second_station(station)
+        on_two_accounts(monkeypatch, station.replay, [FAKE_MAC], [SECOND_MAC])
+        station.replay.failing = {KURT_KEY}
+
+        with caplog.at_level("INFO"):
+            awn.main()
+
+        text = caplog.text
+        assert "Found 1 device(s)" in text
+        assert f"({FAKE_MAC}) on account matt" in text
+        assert "Ambient account kurt failed" in text
+        assert MATT_KEY not in text and KURT_KEY not in text

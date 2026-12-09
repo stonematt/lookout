@@ -11,7 +11,10 @@
  *   run ended, when, and the code version and git SHA it ran on. The page
  *   never reads it; it is for a post-release check.
  * - `/stations` returns the station index (#272): the stations the site can
- *   show, in inventory order, the first being the default station.
+ *   show, in inventory order, the first being the default station. A site
+ *   that sets `SITE_STATIONS` (#751) reads an index already narrowed to its
+ *   own stations, in its own order (`server/site-stations.ts`), so every
+ *   read here follows it unchanged.
  *
  * The CDN keys its cache on the whole URL, so each read function reads its
  * sources only at one spelling of its URL: the bare path, plus its own

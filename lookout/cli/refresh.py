@@ -16,10 +16,14 @@ Usage:
 `run` works in three phases, each step its own function:
 
 1. `load_stations(bucket)`: the station inventory (ADR-0006), then one
-   `/devices` call, each inventory station picked out of it by MAC, never
-   by the account's device order; a device not in the inventory is
-   ignored. A missing or unreadable inventory, or an empty device list,
-   fails the whole run before anything is written (ADR-0004).
+   `/devices` call per Ambient account (`scan_devices`, #749), each
+   inventory station picked out of the scan by MAC, through the first
+   account that lists it, never by an account's device order; a device not
+   in the inventory is ignored. A missing or unreadable inventory, or
+   malformed named accounts, fails the whole run before anything is
+   written (ADR-0004). A station no working account lists fails on its
+   own, with a reason naming it and each account whose `/devices` failed,
+   never a key; the other stations still run (#271).
 2. The Ambient phase, in inventory order: `fetch_delta(device, bucket,
    pages)` reads the station's newest archived reading (only the `dateutc`
    column) and fetches what Ambient holds after it. Every Ambient call of
@@ -121,9 +125,9 @@ import pandas as pd
 
 import lookout
 from lookout.api.ambient_client import (
+    DeviceScan,
     StationNotFoundError,
-    find_station,
-    get_devices,
+    scan_devices,
 )
 from lookout.cli import catchup
 from lookout.config import DEFAULT_BUCKET
@@ -205,6 +209,9 @@ class StationRun:
     :param snapshot: The snapshot it published; None when it published none.
     :param error: Why it failed; None when it did not. A curve step failure
         (`CurveStepFailed`) comes with a published snapshot.
+    :param reason: Why it failed in words fit for its public status
+        document: set only when no working Ambient account lists it, naming
+        the station and each failed account, never a key; else None.
     """
 
     mac: str
@@ -215,6 +222,7 @@ class StationRun:
     archive_start_ms: Optional[int] = None
     snapshot: Optional[Snapshot] = None
     error: Optional[Exception] = None
+    reason: Optional[str] = None
 
     @property
     def name(self) -> Optional[str]:
@@ -266,38 +274,59 @@ def load_stations(bucket: str) -> List[StationRun]:
     """
     Step 1: the station inventory, and each station's `/devices` entry.
 
-    One `/devices` call serves every station. Each inventory station is
-    picked out of it by MAC, never by the account's device order, and a
-    device the inventory does not list is ignored. An inventory station the
-    account does not list fails on its own (logged with its MAC); the other
+    One scan asks every Ambient account's `/devices` once, however many
+    stations it serves (`scan_devices`). Each inventory station is picked
+    out of it by MAC, from the first account that lists it, never by an
+    account's device order, and a device the inventory does not list is
+    ignored. An account whose `/devices` failed is logged by name. An
+    inventory station no working account lists fails on its own (logged
+    with its MAC), with a reason for its status document; the other
     stations still run.
 
     :param bucket: The bucket holding the station inventory.
     :return: One `StationRun` per inventory station, in inventory order.
     :raises StorageReadError: If the inventory is missing, unreadable or
         corrupt (ADR-0004, ADR-0006).
-    :raises StationNotFoundError: If Ambient lists no device at all (an API
-        error or wrong keys), which no station could run past.
+    :raises AccountsConfigError: If the named Ambient accounts are malformed.
     """
     inventory = load_inventory(bucket)
-    devices = get_devices()
-    if not devices:
-        raise StationNotFoundError(
-            "Ambient returned no devices (API error, wrong keys, or no station "
-            "on the account)"
-        )
+    scan = scan_devices()
+    for account, why in scan.failed.items():
+        logger.error(f"Ambient account {account} failed: {why}")
     runs = []
     for mac in inventory.macs:
         station_run = StationRun(mac=mac)
         try:
-            station_run.device = find_station(devices, mac)
+            station_run.device = scan.locate(mac).device
         except StationNotFoundError as e:
             with station_context(None, mac):
                 logger.error(f"Station {mac} failed: {e}")
-            station_run.error = e
+            station_run.error, station_run.reason = e, _unlisted_reason(mac, scan)
         runs.append(station_run)
     logger.info(f"Refreshing {', '.join(r.mac for r in runs)}")
     return runs
+
+
+def _unlisted_reason(mac: str, scan: DeviceScan) -> str:
+    """
+    Why a station has no device this run, for its public status document.
+
+    Built only from the MAC and account names, never from a response or an
+    exception, so no key can reach it.
+
+    :param mac: The station's MAC, as the station inventory spells it.
+    :param scan: The run's scan of every account.
+    :return: The reason: that no account lists the station, or that no
+        working one does, naming each account whose `/devices` failed (one
+        of which may hold it; the run cannot tell which).
+    """
+    if not scan.failed:
+        return f"Station {mac} is not listed by any Ambient account"
+    failed = ", ".join(f"account {name}" for name in scan.failed)
+    return (
+        f"Station {mac} is not listed by any working Ambient account; "
+        f"the device list could not be read for {failed}"
+    )
 
 
 def fetch_delta(device: Dict, bucket: str, pages: int) -> Tuple[pd.DataFrame, int]:
@@ -774,7 +803,7 @@ def run(
     :return: Each station's part of the run, in inventory order.
     :raises StorageReadError: If the station inventory is missing,
         unreadable or corrupt.
-    :raises StationNotFoundError: If Ambient lists no device.
+    :raises AccountsConfigError: If the named Ambient accounts are malformed.
     """
     runs = _step("load_stations", load_stations, bucket)
     for station_run in runs:  # the Ambient phase: every Ambient call of the run
@@ -997,8 +1026,9 @@ def write_statuses(
     never marks another's document failed. When the run failed before it
     had its stations (`runs` is None: the lock, the inventory read or the
     device list), every station the inventory lists gets a failed document
-    naming the run's error; with no readable inventory there is no station
-    to write one for, and that is logged.
+    naming the run's error. A station no working Ambient account lists
+    has its reason written too (`StationRun.reason`). With no readable
+    inventory there is no station to write one for, and that is logged.
 
     The end time is read here, inside the guard, so nothing about the
     status documents can raise out of `main`'s `finally` and replace the
@@ -1014,11 +1044,40 @@ def write_statuses(
     """
     try:
         ended = to_ms(clock())
+
+        def stamp(
+            mac: str,
+            failure: Optional[str],
+            built_at_ms: Optional[int] = None,
+            reason: Optional[str] = None,
+        ) -> RunStatus:
+            """
+            One station's status document for this run.
+
+            :param mac: The station's MAC address.
+            :param failure: The station's error class name, or None when it
+                published clean.
+            :param built_at_ms: When its snapshot was built, or None.
+            :param reason: The failure in words fit for the public status
+                document, or None.
+            :return: The status, stamped with the run's code and times.
+            """
+            return RunStatus(
+                station_mac=mac,
+                code=code,
+                started_at_ms=to_ms(started),
+                ended_at_ms=ended,
+                outcome="ok" if failure is None else "failed",
+                error=failure,
+                built_at_ms=built_at_ms,
+                reason=reason,
+            )
+
         if runs is None:
-            outcomes = [(mac, error, None) for mac in _inventory_macs(bucket)]
+            statuses = [stamp(mac, error) for mac in _inventory_macs(bucket)]
         else:
-            outcomes = [
-                (
+            statuses = [
+                stamp(
                     station_run.mac,
                     None if station_run.ok else type(station_run.error).__name__,
                     (
@@ -1026,22 +1085,12 @@ def write_statuses(
                         if station_run.snapshot is None
                         else station_run.snapshot.built_at_ms
                     ),
+                    station_run.reason,
                 )
                 for station_run in runs
             ]
-        for mac, failure, built_at_ms in outcomes:
-            publish_status(
-                RunStatus(
-                    station_mac=mac,
-                    code=code,
-                    started_at_ms=to_ms(started),
-                    ended_at_ms=ended,
-                    outcome="ok" if failure is None else "failed",
-                    error=failure,
-                    built_at_ms=built_at_ms,
-                ),
-                bucket,
-            )
+        for status in statuses:
+            publish_status(status, bucket)
     except Exception as e:
         logger.error(f"Status document not written: {type(e).__name__}: {e}")
 

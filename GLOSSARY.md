@@ -140,9 +140,11 @@ success or failure; a run that cannot open the archive-writer lock file is a
 failed run and writes them too. It names the code version and checkout SHA
 the run started on, that station's outcome (`ok` or `failed`: one station's
 failure leaves the others' documents `ok`, while the run exits 1) and, on
-failure, the exception class; the site serves one at `/status`. A run
-skipped for a held lock writes none. It is not part of the snapshot, so
-`SCHEMA_VERSION` does not cover it (`lookout/snapshot/status.py`).
+failure, the exception class, with a `reason` when no working Ambient
+account lists the station (naming the account, never a key); the site
+serves one at `/status`. A run skipped for a held lock writes none. It is
+not part of the snapshot, so `SCHEMA_VERSION` does not cover it
+(`lookout/snapshot/status.py`).
 _Avoid_: heartbeat (that is the Healthchecks ping), run log.
 
 ### gap status
