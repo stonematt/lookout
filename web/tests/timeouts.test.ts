@@ -13,7 +13,11 @@ import { goldenText } from "./golden.js";
 
 const MAC = "00:11:22:33:44:55";
 const TIMEOUT_MS = 20;
-const AMBIENT = { apiKey: "k", applicationKey: "a", endpoint: "https://ambient.test/v1" };
+const AMBIENT = {
+  accounts: [{ name: "default", apiKey: "k" }],
+  applicationKey: "a",
+  endpoint: "https://ambient.test/v1",
+};
 const STORJ = {
   accessKeyId: "id",
   secretAccessKey: "secret",
