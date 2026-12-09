@@ -5,7 +5,9 @@ Shared pytest fixtures. The suite is hermetic: no test sees a real secret.
 `lookout.secrets_loader.SECRET_NAMES` to a fake env value and points the
 loader's secrets file at a path that does not exist, so a developer's
 `~/.config/lookout/secrets.toml` is never read
-through `get_secret`. Add new fixtures below; keep this one autouse.
+through `get_secret`. It unsets `AMBIENT_ACCOUNTS`, so there is one Ambient
+account, `default`, and makes the Ambient client forget which account each
+station was found on. Add new fixtures below; keep this one autouse.
 
 `fake_s3` serves the Storj gateway from moto, with the `lookout` bucket made;
 `frozen_today` fixes the date `storj.backup_data` stamps its folders with.
@@ -45,10 +47,15 @@ def stub_secrets(monkeypatch, tmp_path_factory):
 
     :return: The fake values, keyed by secret name.
     """
+    from lookout.api import ambient_client
+
     missing_file = tmp_path_factory.mktemp("secrets") / "secrets.toml"
     monkeypatch.setattr(secrets_loader, "SECRETS_FILE", missing_file)
     for name in secrets_loader.SECRET_NAMES:
         monkeypatch.setenv(name, FAKE_SECRETS[name])
+    # No named accounts: the one `default` account holds AMBIENT_API_KEY.
+    monkeypatch.delenv(secrets_loader.ACCOUNTS_ENV, raising=False)
+    ambient_client.forget_station_accounts()
     return dict(FAKE_SECRETS)
 
 

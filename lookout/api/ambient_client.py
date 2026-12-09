@@ -3,18 +3,38 @@ ambient_client.py: Lightweight interface for interacting with Ambient Weather AP
 using direct requests. Designed to replace ambient_api.ambientapi with clearer,
 testable, and debuggable calls.
 
+Named accounts (#747): every request is made with one account's API key and
+the one shared application key (`secrets_loader.get_ambient_accounts`). A
+station's account is found when needed, never stored: the accounts' `/devices`
+are asked in list order and the first one that lists the MAC wins, with no
+error when a later one lists it too. Every history fetch for a station then
+uses that account's key: the client remembers, for the process, which
+account each MAC was found on, and a fetch for a MAC it has not found yet
+looks it up first. Output names an account only by its name.
+
 Functions:
-- get_devices()
+- scan_devices(): every account's devices, each tagged with its account,
+  with the accounts whose `/devices` failed reported apart (a `DeviceScan`).
+  A job that resolves many stations asks once, then calls
+  `DeviceScan.locate(mac)` for each.
+- locate_station(mac): the station's device and the account that lists it
+  (an `AccountDevice`), asking the accounts in order until one does
+- get_station_device(mac): `locate_station(mac).device`; a caller decides
+  `mac` first with `station_inventory.resolve_station`
+- get_devices(): every account's devices, untagged (one account: as before)
 - find_station(devices, mac): one station out of a device list, by MAC and
   never by list position, or StationNotFoundError
-- get_station_device(mac): the device list's entry for `mac`; a caller
-  decides `mac` first with `station_inventory.resolve_station`
 - get_device_by_mac(mac)
 - get_device_history(mac, limit, end_date, strict): one page, as a frame
 - get_device_history_raw(mac, limit, end_date, strict): one page, raw
+- forget_station_accounts(): forget which account each MAC was found on
+
+Types: `AccountDevice` (a device and its account's name), `DeviceScan` (the
+all-devices result: `.locate(mac)`, `.macs()`, `.failed`).
 
 Every request waits a second first (Ambient's 1 request per second per API
-key), so this module is the one throttled path to Ambient. History fetchers
+key), so this module is the one throttled path to Ambient; the wait is one
+for the process, whichever account a request uses. History fetchers
 read a failed request as an empty page by default; with `strict=True` they
 raise `AmbientRequestError` instead, for a caller that must not mistake a
 failure for "no older readings" (the first archive's backfill).
@@ -26,22 +46,24 @@ a failed request is re-raised as `AmbientRequestError` naming the endpoint and
 MAC with the keys redacted, and nothing from the original error is chained.
 
 Requires:
-- Secrets AMBIENT_ENDPOINT, AMBIENT_API_KEY, AMBIENT_APPLICATION_KEY, read via
-  lookout.secrets_loader.get_secret on each request, never at import.
+- Secrets AMBIENT_ENDPOINT and AMBIENT_APPLICATION_KEY, and the accounts
+  (AMBIENT_ACCOUNTS, or AMBIENT_API_KEY alone), read via
+  lookout.secrets_loader on each request, never at import.
 """
 
 import re
 import sys
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pprint import pprint
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 import requests
 
 from lookout.config import DEFAULT_BUCKET
-from lookout.secrets_loader import get_secret
+from lookout.secrets_loader import AmbientAccount, get_ambient_accounts, get_secret
 from lookout.storage.storj import StorageReadError
 from lookout.utils.log_util import app_logger
 
@@ -62,14 +84,28 @@ def _redact(text: str) -> str:
     :return: The text with key query params and key values masked.
     """
     text = _KEY_PARAM.sub(r"\1=***", text)
+    for value in _known_keys():
+        text = text.replace(value, "***")
+    return text
+
+
+def _known_keys() -> List[str]:
+    """
+    Every key the client could send, for redaction; never raises.
+
+    :return: The application key and every account's API key that is set.
+    """
+    keys = []
     for name in ("AMBIENT_API_KEY", "AMBIENT_APPLICATION_KEY"):
         try:
-            value = get_secret(name)
+            keys.append(get_secret(name))
         except Exception:
-            continue
-        if value:
-            text = text.replace(value, "***")
-    return text
+            pass
+    try:
+        keys.extend(account.api_key for account in get_ambient_accounts())
+    except Exception:
+        pass
+    return [key for key in keys if key]
 
 
 def _get(url: str, params: Dict, what: str) -> "requests.Response":
@@ -98,10 +134,15 @@ def _base_url() -> str:
     return get_secret("AMBIENT_ENDPOINT").rstrip("/")
 
 
-def _auth_params() -> Dict[str, str]:
-    """Return the Ambient API and application keys as request params."""
+def _auth_params(account: AmbientAccount) -> Dict[str, str]:
+    """
+    Return one account's API key and the shared application key as params.
+
+    :param account: The account the request is made for.
+    :return: The `apiKey` and `applicationKey` params.
+    """
     return {
-        "apiKey": get_secret("AMBIENT_API_KEY"),
+        "apiKey": account.api_key,
         "applicationKey": get_secret("AMBIENT_APPLICATION_KEY"),
     }
 
@@ -118,30 +159,252 @@ def format_ts_utc(ms_ts: Optional[int]) -> str:
         return "Invalid timestamp"
 
 
-def get_devices() -> List[Dict]:
-    """
-    Retrieve the list of devices associated with the API keys.
-
-    :return: List of device dicts; `[]` on an HTTP error.
-    :raises AmbientRequestError: On a timeout or connection error.
-    """
-    url = f"{_base_url()}/devices"
-    params = _auth_params()
-    time.sleep(1)
-    resp = _get(url, params, "device list fetch (/devices)")
-    if resp.status_code != 200:
-        logger.error(f"Device list failed: {resp.status_code} {_redact(resp.text)}")
-        return []
-    return resp.json()
-
-
 class AmbientRequestError(RuntimeError):
-    """A strict history request failed: an HTTP error, retries ran out, or
-    the body could not be read as history."""
+    """A strict request failed: an HTTP error, retries ran out, or the body
+    could not be read."""
 
 
 class StationNotFoundError(RuntimeError):
-    """Raised when a station is not in the account's device list."""
+    """Raised when no account's device list holds a station."""
+
+
+@dataclass(frozen=True)
+class AccountDevice:
+    """
+    One device, with the name of the account whose `/devices` listed it.
+
+    :param account: The account's name (never its key).
+    :param device: The `/devices` entry.
+    """
+
+    account: str
+    device: Dict
+
+
+@dataclass(frozen=True)
+class DeviceScan:
+    """
+    Every account's devices, and the accounts whose `/devices` failed.
+
+    :param accounts: Every account's name, in list order.
+    :param devices: Each working account's devices, in account order and
+        then the account's own order; a MAC two accounts list is here twice.
+    :param failed: Each failed account's name, mapped to why it failed,
+        with no key in it.
+    """
+
+    accounts: Tuple[str, ...]
+    devices: Tuple[AccountDevice, ...]
+    failed: Dict[str, str] = field(default_factory=dict)
+
+    def macs(self) -> List[str]:
+        """
+        The MACs the working accounts list, once each, in scan order.
+
+        :return: The MACs as Ambient gives them.
+        """
+        seen: Dict[str, str] = {}
+        for listed in self.devices:
+            mac = str(listed.device.get("macAddress", ""))
+            seen.setdefault(mac.upper(), mac)
+        return list(seen.values())
+
+    def locate(self, mac: str) -> AccountDevice:
+        """
+        The station's device on the first account, in list order, to list it.
+
+        :param mac: The station's MAC, any case.
+        :return: That device and its account's name.
+        :raises StationNotFoundError: If no working account lists the MAC;
+            the message names the MACs they do list and each failed account.
+        """
+        wanted = mac.strip().upper()
+        for listed in self.devices:
+            if str(listed.device.get("macAddress", "")).upper() == wanted:
+                return listed
+        raise StationNotFoundError(_not_found(wanted, self.macs(), self.failed))
+
+
+def _not_found(mac: str, listed: List[str], failed: Dict[str, str]) -> str:
+    """
+    Say why no account gave a station, naming accounts and never a key.
+
+    :param mac: The station's MAC.
+    :param listed: The MACs the working accounts list.
+    :param failed: Each failed account's name and reason.
+    :return: The message.
+    """
+    message = (
+        f"Station {mac} is not on any Ambient account "
+        f"(they list: {', '.join(listed) or 'no device'})"
+    )
+    if failed:
+        message += "; failed accounts: " + "; ".join(
+            f"{name} ({reason})" for name, reason in failed.items()
+        )
+    return message
+
+
+# The account each station was found on, by upper-case MAC, for this process:
+# a station's history is fetched with the key of the account that listed it.
+_station_accounts: Dict[str, AmbientAccount] = {}
+
+
+def forget_station_accounts() -> None:
+    """Forget which account each station was found on (tests use it)."""
+    _station_accounts.clear()
+
+
+def _remember(mac: str, account: AmbientAccount) -> None:
+    """
+    Note the account a station was found on.
+
+    :param mac: The station's MAC, any case.
+    :param account: The account whose `/devices` listed it.
+    """
+    _station_accounts[mac.strip().upper()] = account
+
+
+def _account_devices(account: AmbientAccount, strict: bool) -> List[Dict]:
+    """
+    One account's `/devices`.
+
+    :param account: The account to ask.
+    :param strict: Raise on an HTTP error or a body that is not a device
+        list, instead of answering `[]`.
+    :return: The account's device dicts.
+    :raises AmbientRequestError: On a timeout or connection error, or (if
+        `strict`) an HTTP error or unreadable body; the message names the
+        account, never its key.
+    """
+    url = f"{_base_url()}/devices"
+    params = _auth_params(account)
+    time.sleep(1)
+    what = f"device list fetch (/devices) for account {account.name}"
+    resp = _get(url, params, what)
+    if resp.status_code != 200:
+        logger.error(
+            f"Device list for account {account.name} failed: "
+            f"{resp.status_code} {_redact(resp.text)}"
+        )
+        if strict:
+            raise AmbientRequestError(f"{what} failed: {resp.status_code}")
+        return []
+    body = resp.json()
+    if strict and not isinstance(body, list):
+        raise AmbientRequestError(f"{what} answered something not a device list")
+    return body
+
+
+def get_devices() -> List[Dict]:
+    """
+    Every account's devices, untagged; a MAC two accounts list comes once.
+
+    With one account this is that account's `/devices`, as before named
+    accounts. A job that needs each device's account, or which accounts
+    failed, calls `scan_devices()`.
+
+    :return: List of device dicts; an account's HTTP error adds none.
+    :raises AmbientRequestError: On a timeout or connection error.
+    """
+    devices: List[Dict] = []
+    seen = set()
+    for account in get_ambient_accounts():
+        for device in _account_devices(account, strict=False):
+            mac = str(device.get("macAddress", "")).upper()
+            if mac in seen:
+                continue
+            seen.add(mac)
+            _remember(mac, account)
+            devices.append(device)
+    return devices
+
+
+def scan_devices() -> DeviceScan:
+    """
+    Ask every account's `/devices` once: the all-devices call.
+
+    An account whose request fails is reported in `failed`, and the other
+    accounts' devices are still returned. Each device's account is
+    remembered (the first account to list a MAC wins), so a later history
+    fetch for it uses that account's key.
+
+    :return: The scan.
+    :raises AccountsConfigError: If the named accounts are malformed.
+    """
+    accounts = get_ambient_accounts()
+    devices: List[AccountDevice] = []
+    failed: Dict[str, str] = {}
+    seen = set()
+    for account in accounts:
+        try:
+            listed = _account_devices(account, strict=True)
+        except AmbientRequestError as e:
+            failed[account.name] = _redact(str(e))
+            continue
+        for device in listed:
+            devices.append(AccountDevice(account.name, device))
+            mac = str(device.get("macAddress", "")).upper()
+            if mac not in seen:
+                seen.add(mac)
+                _remember(mac, account)
+    return DeviceScan(tuple(a.name for a in accounts), tuple(devices), failed)
+
+
+def locate_station(mac: str) -> AccountDevice:
+    """
+    Find a station's device and the account that lists it.
+
+    The accounts are asked in list order, stopping at the first that lists
+    the MAC; an account whose `/devices` fails is passed over. The account
+    is remembered, so the station's history fetches use its key. With one
+    account this is `find_station(get_devices(), mac)`, as before.
+
+    :param mac: The station's MAC address, any case.
+    :return: The device and its account's name.
+    :raises StationNotFoundError: If no account lists the station; the
+        message names the MACs the accounts list and each failed account.
+    :raises AmbientRequestError: With one account, on a timeout or
+        connection error.
+    """
+    accounts = get_ambient_accounts()
+    if len(accounts) == 1:
+        return AccountDevice(accounts[0].name, find_station(get_devices(), mac))
+    wanted = mac.strip().upper()
+    listed: List[str] = []
+    failed: Dict[str, str] = {}
+    for account in accounts:
+        try:
+            devices = _account_devices(account, strict=True)
+        except AmbientRequestError as e:
+            failed[account.name] = _redact(str(e))
+            continue
+        for device in devices:
+            if str(device.get("macAddress", "")).upper() == wanted:
+                _remember(wanted, account)
+                return AccountDevice(account.name, device)
+            if str(device.get("macAddress")) not in listed:
+                listed.append(str(device.get("macAddress")))
+    raise StationNotFoundError(_not_found(wanted, listed, failed))
+
+
+def _account_for(mac: str) -> AmbientAccount:
+    """
+    The account whose key a station's history is fetched with.
+
+    :param mac: The station's MAC address.
+    :return: The only account; else the one the station was found on,
+        finding it first when it has not been found yet.
+    :raises StationNotFoundError: If no account lists the station.
+    """
+    accounts = get_ambient_accounts()
+    if len(accounts) == 1:
+        return accounts[0]
+    known = _station_accounts.get(mac.strip().upper())
+    if known in accounts:
+        return known
+    locate_station(mac)  # remembers the account it finds
+    return _station_accounts[mac.strip().upper()]
 
 
 def find_station(devices: List[Dict], mac: str) -> Dict:
@@ -170,17 +433,18 @@ def find_station(devices: List[Dict], mac: str) -> Dict:
 
 def get_station_device(mac: str) -> Dict:
     """
-    Fetch the device list and return one station from it.
+    Return one station's device, from the first account that lists it.
 
     The caller decides which station: a single-station job passes the MAC
     `station_inventory.resolve_station` returned, so this module does not
-    read the station inventory.
+    read the station inventory. The station's history fetches then use the
+    key of the account that listed it.
 
     :param mac: The station's MAC address.
     :return: That station's device dict, including `lastData`.
-    :raises StationNotFoundError: If the account does not list the station.
+    :raises StationNotFoundError: If no account lists the station.
     """
-    return find_station(get_devices(), mac)
+    return locate_station(mac).device
 
 
 def get_device_by_mac(mac: str) -> Optional[Dict]:
@@ -264,7 +528,12 @@ def get_device_history_raw(
         429 retries ran out.
     """
     url = f"{_base_url()}/devices/{mac}"
-    params = {**_auth_params(), "limit": limit}
+    try:
+        account = _account_for(mac)
+    except (StationNotFoundError, AmbientRequestError) as e:
+        logger.error(f"History fetch for {mac}: {e}")
+        return _history_failed(strict, f"history fetch for {mac} failed: {e}")
+    params = {**_auth_params(account), "limit": limit}
     if end_date is not None:
         params["endDate"] = end_date
 
