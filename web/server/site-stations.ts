@@ -23,7 +23,7 @@ import type { StationsReader } from "./storj.js";
  * @param value - The env var's value; undefined when unset.
  * @returns The MACs; empty when the value names none.
  */
-export function siteStationMacs(value: string | undefined): string[] {
+function siteStationMacs(value: string | undefined): string[] {
   const macs = (value ?? "")
     .split(",")
     .map((mac) => mac.trim().toUpperCase())
@@ -39,7 +39,7 @@ export function siteStationMacs(value: string | undefined): string[] {
  * @returns The index holding only those stations, in that order; null
  *   when it lists none of them.
  */
-export function siteIndex(index: StationIndex, macs: readonly string[]): StationIndex | null {
+function indexForSite(index: StationIndex, macs: readonly string[]): StationIndex | null {
   const stations = macs.flatMap((mac) =>
     index.stations.filter((entry) => entry.mac.toUpperCase() === mac),
   );
@@ -62,6 +62,6 @@ export function siteStationsReader(
   if (!macs.length) return read;
   return async () => {
     const index = await read();
-    return index === null ? null : siteIndex(index, macs);
+    return index === null ? null : indexForSite(index, macs);
   };
 }
