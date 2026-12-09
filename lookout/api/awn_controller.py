@@ -51,7 +51,7 @@ import lookout.storage.storj as sj
 from lookout.api.ambient_client import (
     AmbientRequestError,
     get_device_history,
-    get_devices,
+    scan_devices,
 )
 from lookout.utils.log_util import app_logger
 
@@ -1185,8 +1185,10 @@ def log_page_quality(df: pd.DataFrame, label: str) -> None:
 def main() -> None:
     """
     Diagnostic routine:
-    - Verifies connectivity to Ambient Weather Network.
-    - Lists available devices and their names.
+    - Verifies connectivity to Ambient Weather Network: every account's
+      `/devices` once (`scan_devices`), naming each account that failed.
+    - Lists available devices, their names and accounts; a MAC two
+      accounts list is shown once, on the first.
     - Loads existing archive from S3.
     - Prints archive date range (if available).
     - Fetches a 10-record sample using ambient_client.
@@ -1195,14 +1197,23 @@ def main() -> None:
     logger = app_logger("awn_main")
 
     try:
-        devices = get_devices()
-        if not devices:
+        scan = scan_devices()
+        for account, why in scan.failed.items():
+            logger.error(f"❌ Ambient account {account} failed: {why}")
+        listed, seen = [], set()
+        for found in scan.devices:
+            key = str(found.device.get("macAddress", "")).upper()
+            if key not in seen:
+                seen.add(key)
+                listed.append(found)
+        if not listed:
             logger.error("❌ No devices found or no connection to Ambient Network.")
             return
 
-        logger.info(f"✅ Connected. Found {len(devices)} device(s).")
+        logger.info(f"✅ Connected. Found {len(listed)} device(s).")
 
-        for device in devices:
+        for found in listed:
+            device = found.device
             name = device.get("info", {}).get("name", "Unnamed Device")
             mac = device.get("macAddress")
 
@@ -1210,7 +1221,7 @@ def main() -> None:
                 logger.warning(f"⚠️  Skipping device '{name}' — missing MAC address.")
                 continue
 
-            logger.info(f"📡 Device: {name} ({mac})")
+            logger.info(f"📡 Device: {name} ({mac}) on account {found.account}")
 
             archive_df = load_archive_for_device(device, "lookout", "parquet")
             if archive_df.empty:

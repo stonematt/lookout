@@ -6,7 +6,10 @@ This script downloads the parquet archive from S3 and saves it locally in the da
 enabling fast offline analysis without cloud round-trips.
 
 Usage:
-    python pull_archive.py [--bucket lookout] [--device-mac 98:CD:AC:22:0D:E5]
+    python pull_archive.py [--bucket lookout] [--station 98:CD:AC:22:0D:E5]
+
+`--device-mac` is the older name of `--station`. The station is found on
+whichever Ambient account lists it (#749).
 """
 
 import argparse
@@ -91,9 +94,13 @@ def main():
     )
     parser.add_argument("--bucket", type=str, default="lookout", help="S3 bucket name")
     parser.add_argument(
+        "--station",
         "--device-mac",
+        dest="device_mac",
+        metavar="MAC",
         type=str,
-        help="Device MAC address (default: the default station)",
+        help="Station to pull; must be in the station inventory "
+        "(default: the default station)",
     )
     args = parser.parse_args()
 
