@@ -9,10 +9,12 @@ archive in the three hours after the real slice ends (see
 `AmbientReplay` stands in for `requests.get` inside
 `lookout.api.ambient_client`. `/devices` returns the devices body;
 `/devices/{mac}` returns history records newest first, at most `limit` of
-them. With an `endDate` it returns only those in the 24 hours up to it,
-inclusive (`endDate - 24 h < dateutc <= endDate`), as the real API does
-(probed 2026-12-08, #753): an `endDate` more than 24 hours past the last
-reading before a gap returns an empty page, whatever the `limit`. The first
+them. With an `endDate` it returns only those in the 24 h 5 min up to it, both
+ends inclusive (`endDate - 24 h 5 min <= dateutc <= endDate`), as the real API
+does (probed 2026-12-08, #753): an `endDate` more than that past the last
+reading before a gap returns an empty page, whatever the `limit`. An `endDate`
+before 2017 returns a `FakeResponse` with `status_code` 404 and the
+`date-invalid` error. The first
 device's records come from `history`, any other's from `histories[mac]`.
 An unknown MAC returns `[]`.
 Every call is kept in `calls` as `(path, params)`.
