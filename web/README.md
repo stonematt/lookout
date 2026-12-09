@@ -231,8 +231,8 @@ account. Every log line and response names an account, never its key.
 
 A malformed `AMBIENT_ACCOUNTS` (an empty entry, an entry with no `:`, no
 name or no key, or a repeated name) makes `/current` answer 500 naming the
-entry by position, and by name once it has one; it never echoes a key. The
-other read functions do not read it.
+entry by position only, so it never echoes a key, even from an entry written
+key first. The other read functions do not read it.
 
 ## Deploy checklist (owner)
 

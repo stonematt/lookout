@@ -240,10 +240,11 @@ describe("/current with named accounts", () => {
 
   it.each([
     ["an entry with no name", `matt:${MATT_KEY},:${KURT_KEY}`, "entry 2"],
-    ["an entry with no key", `matt:${MATT_KEY},kurt:`, "entry 2 (kurt)"],
+    ["an entry with no key", `matt:${MATT_KEY},kurt:`, "entry 2 has no key"],
+    ["an entry written key first", `matt:${MATT_KEY},${KURT_KEY}:`, "entry 2 has no key"],
     ["an entry that is a bare key", `matt:${MATT_KEY},${KURT_KEY}`, "entry 2"],
     ["an empty entry", `matt:${MATT_KEY},,kurt:${KURT_KEY}`, "entry 2"],
-    ["a repeated name", `matt:${MATT_KEY},matt:${KURT_KEY}`, "entry 2 (matt)"],
+    ["a repeated name", `matt:${MATT_KEY},matt:${KURT_KEY}`, "entry 2 repeats the name of entry 1"],
   ])("answers 500 for %s, naming the entry and no key", async (_label, value, entry) => {
     vi.stubEnv("AMBIENT_ACCOUNTS", value);
     vi.stubEnv("AMBIENT_API_KEY", SINGLE_KEY);

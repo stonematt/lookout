@@ -66,8 +66,8 @@ export class AmbientAccountsError extends Error {
 /**
  * The accounts `AMBIENT_ACCOUNTS` lists, `<name>:<key>,<name>:<key>`, in order.
  *
- * An entry is named in errors by its position, and by its name once it has
- * one, so an entry that is all key (no `:`) is never echoed.
+ * An entry is named in errors by its position only: an entry written the
+ * wrong way round (`<key>:`) or all key (no `:`) must never be echoed.
  *
  * @param text - The variable's value.
  * @returns The accounts, in the order given.
@@ -84,9 +84,10 @@ export function parseAmbientAccounts(text: string): AmbientAccount[] {
     const name = raw.slice(0, colon).trim();
     const apiKey = raw.slice(colon + 1).trim();
     if (!name) throw new AmbientAccountsError(`${entry} has no name`);
-    if (!apiKey) throw new AmbientAccountsError(`${entry} (${name}) has no key`);
-    if (accounts.some((account) => account.name === name)) {
-      throw new AmbientAccountsError(`${entry} (${name}) repeats a name`);
+    if (!apiKey) throw new AmbientAccountsError(`${entry} has no key`);
+    const first = accounts.findIndex((account) => account.name === name);
+    if (first >= 0) {
+      throw new AmbientAccountsError(`${entry} repeats the name of entry ${first + 1}`);
     }
     accounts.push({ name, apiKey });
   });
@@ -97,16 +98,16 @@ export function parseAmbientAccounts(text: string): AmbientAccount[] {
  * The accounts the environment names: `AMBIENT_ACCOUNTS` when set, else
  * `AMBIENT_API_KEY` as the one account, named `default`.
  *
- * @param accounts - `AMBIENT_ACCOUNTS`, or undefined.
+ * @param accountsText - `AMBIENT_ACCOUNTS`, or undefined.
  * @param apiKey - `AMBIENT_API_KEY`, or undefined.
  * @returns The accounts, in the order to try them; empty when neither is set.
  * @throws AmbientAccountsError when `AMBIENT_ACCOUNTS` is malformed.
  */
 export function ambientAccountsFromEnv(
-  accounts: string | undefined,
+  accountsText: string | undefined,
   apiKey: string | undefined,
 ): AmbientAccount[] {
-  if (accounts?.trim()) return parseAmbientAccounts(accounts);
+  if (accountsText?.trim()) return parseAmbientAccounts(accountsText);
   if (apiKey?.trim()) return [{ name: DEFAULT_ACCOUNT_NAME, apiKey: apiKey.trim() }];
   return [];
 }
@@ -192,14 +193,14 @@ export function ambientReader(
         (d) => typeof d.macAddress === "string" && d.macAddress.toUpperCase() === mac,
       );
       if (!device) continue;
-      for (const failure of failures) console.error("current: skipped", failure);
+      for (const failure of failures) console.error("current: Ambient account skipped:", failure);
       const lastData = device.lastData as LastData | undefined;
       if (!lastData || typeof lastData.dateutc !== "number") return null;
       const name = device.info?.name;
       return { lastData, name: typeof name === "string" ? name : null };
     }
     if (failures.length) {
-      throw new AmbientReadError(`no account that answered lists ${mac}: ${failures.join("; ")}`);
+      throw new AmbientReadError(`${mac} not found; failed: ${failures.join("; ")}`);
     }
     return null;
   };
