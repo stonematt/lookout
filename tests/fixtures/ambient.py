@@ -33,8 +33,12 @@ from tests.fixtures.archive import FAKE_MAC, STATION_TZ
 
 AMBIENT_DIR = Path(__file__).parent / "ambient"
 
-# A history page holds the readings in the 24 hours up to its `endDate`.
-PAGE_WINDOW_MS = 24 * 3600 * 1000
+# A history page holds the readings from 24 h 5 min before its `endDate` through
+# `endDate`, both ends inclusive, newest first, at most `limit`. An `endDate`
+# before 2017 is refused with 404 `date-invalid`. Recorded from the real API in
+# `ambient/contract.json`; `tests/test_ambient_contract.py` holds the fake to it.
+PAGE_WINDOW_MS = (24 * 60 + 5) * 60 * 1000
+EARLIEST_END_MS = 1483228800000  # 2017-01-01T00:00:00Z
 
 
 # Columns the archive carries that Ambient's history endpoint does not send.
@@ -119,9 +123,9 @@ def load_history() -> List[Dict]:
 class FakeResponse:
     """The slice of `requests.Response` the Ambient client reads."""
 
-    def __init__(self, body: object) -> None:
+    def __init__(self, body: object, status_code: int = 200) -> None:
         self._body = body
-        self.status_code = 200
+        self.status_code = status_code
         self.text = json.dumps(body)
 
     def json(self) -> object:
@@ -178,5 +182,9 @@ class AmbientReplay:
             return FakeResponse([])
         if params.get("endDate") is not None:
             end = int(params["endDate"])
-            records = [r for r in records if end - PAGE_WINDOW_MS < r["dateutc"] <= end]
+            if end < EARLIEST_END_MS:
+                return FakeResponse({"error": "date-invalid"}, status_code=404)
+            records = [
+                r for r in records if end - PAGE_WINDOW_MS <= r["dateutc"] <= end
+            ]
         return FakeResponse(records[: int(params.get("limit", 288))])

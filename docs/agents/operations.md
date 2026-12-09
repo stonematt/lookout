@@ -49,7 +49,7 @@ How an agent reaches Lookout's live services, and the gotchas each one hides. Se
 
 ## Ambient Weather
 
-- `GET https://rt.ambientweather.net/v1/devices/<MAC>?endDate=…&limit=288` returns up to 288 records from the 24 hours up to `endDate`, inclusive, newest first, about 1 request per second. An `endDate` more than 24 hours past the last reading before a gap returns an empty page, whatever the `limit`, and one before about 2017-01-01 answers 404 `date-invalid` (probed 2026-12-08, #753). Raw history for Lookout Post reaches back to 2022-04-16; `awn_controller.find_earliest_reading` finds a station's earliest reading by bisecting on `endDate`.
+- `GET https://rt.ambientweather.net/v1/devices/<MAC>?endDate=…&limit=288` returns up to 288 records from `endDate` − 24 h 5 min through `endDate`, both ends inclusive, newest first, about 1 request per second. An `endDate` more than 24 h 5 min past the last reading before a gap returns an empty page, whatever the `limit`, and one before about 2017-01-01 answers 404 `date-invalid`. The recorded answers behind these facts are `tests/fixtures/ambient/contract.json` (probed 2026-12-08), and `tests/test_ambient_contract.py` holds the fake Ambient to them. Re-record with `PYTHONPATH=. .venv/bin/python -m tests.fixtures.probe_ambient [--station <MAC>]` (live secrets, read only). Raw history for Lookout Post reaches back to 2022-04-16; `awn_controller.find_earliest_reading` finds a station's earliest reading by bisecting on `endDate`.
 - Ambient serves raw rain counters, carryovers included.
 
 ## Lookout commands against live services
