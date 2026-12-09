@@ -27,6 +27,7 @@ charts. The design system is `DESIGN.md` at the repo root.
 | `server/handlers.ts`                   | `handleDashboard` / `handleCurrent` / `handleStatus`, with no Vercel or env in them                                           |
 | `server/storj.ts`, `server/ambient.ts` | The Storj (SigV4 via `aws4fetch`) and Ambient readers                                                                         |
 | `server/env.ts`                        | Builds the readers from `process.env` and answers 500 naming unset variables                                                  |
+| `server/site-stations.ts`              | `SITE_STATIONS`: narrows and orders the station index the read functions serve                                                |
 | `server/release.ts`                    | `/api/v1/version` (`api/v1/version.ts`); the `VERSION` and SHA baked into the page (`src/release.ts`) and debug.html          |
 | `server/dev-fixtures.ts`               | The lane server's read functions, served from the goldens                                                                     |
 | `tests/`                               | Vitest. `tests/golden.ts` loads `tests/golden/snapshots/` from the repo root, in place                                        |
@@ -204,6 +205,30 @@ with no values.
 `STATION_MAC` (#272): the station index names the stations and the default
 one, so a station added to the station inventory is served after its first
 refresh run, with no Vercel change.
+
+### Serving some stations (`SITE_STATIONS`)
+
+`SITE_STATIONS` is optional, on every read function: comma-separated MACs, in
+any case (`98:CD:AC:22:0D:E5,98:cd:ac:22:0d:e6`). A site that sets it serves
+only those stations of the station index, in the setting's order, and the
+first of them that the index lists is its default station (#751). The filter
+is applied once, to the index as the read functions read it
+(`server/site-stations.ts`), so:
+
+- `/stations` lists only those stations, in that order, and the station
+  selector shows only them;
+- `/dashboard`, `/current`, `/event` and `/status` without `?station=` serve
+  the first of them;
+- a `?station=` the setting leaves out answers as a MAC the index does not
+  list: a 404, uncached, with no snapshot or Ambient read for it.
+
+A MAC the index does not list is skipped without error, so a site can name a
+station before its first refresh run publishes it. When the setting names no
+station the index lists, the site answers as before the first index is
+published: `/stations` and the station reads are a 404 (`s-maxage=15`) until
+the refresh run publishes one of them. Unset, empty or blank, the site serves
+the whole index, as it does without the setting. The lane server ignores it:
+it serves the goldens' one station.
 
 ## Deploy checklist (owner)
 
