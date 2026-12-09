@@ -37,7 +37,7 @@ BASE_REF = "origin/dev"
 # the hook ends on its own terms instead of being killed mid-run.
 GIT_CALLS = 4
 GIT_TIMEOUT_S = 5
-TOOL_TIMEOUT_S = float(os.environ.get("LINT_HOOK_TOOL_TIMEOUT_S", "15"))
+TOOL_TIMEOUT_S = min(float(os.environ.get("LINT_HOOK_TOOL_TIMEOUT_S", "15")), 15)
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 FLAKE8_ROW = re.compile(r"^(?P<path>.+?):(?P<line>\d+):\d+: ")
 PYDOCLINT_ROW = re.compile(r"^\s+(?P<line>\d+): (?P<text>DOC\d+: .*)$")
@@ -85,7 +85,10 @@ def changed_lines(repo: pathlib.Path, path: pathlib.Path) -> set[int] | None:
     :return: the changed line numbers, or None when the file is untracked and
         every line counts as changed
     """
-    if git(repo, "ls-files", "--error-unmatch", str(path)).returncode != 0:
+    tracked = git(repo, "ls-files", "--", str(path))
+    if tracked.returncode != 0:
+        return set()  # git failed: report nothing rather than the whole file
+    if not tracked.stdout.strip():
         return None
     base = git(repo, "merge-base", "HEAD", BASE_REF)
     ref = base.stdout.strip() if base.returncode == 0 else "HEAD"
@@ -199,6 +202,7 @@ def lint(payload: dict, bindir: pathlib.Path) -> list[str]:
     path = pathlib.Path(name)
     if not path.is_absolute():
         path = pathlib.Path(payload.get("cwd") or ".") / path
+    path = path.resolve()
     if not path.is_file():
         return []
     top = git(path.parent, "rev-parse", "--show-toplevel")

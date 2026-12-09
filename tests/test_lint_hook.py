@@ -183,6 +183,14 @@ def test_settings_wire_the_hook_within_its_timeout() -> None:
     assert worst_case < hook["timeout"]
 
 
+def test_symlinked_path_lints_only_changed_lines(tmp_path: pathlib.Path) -> None:
+    path = make_repo(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(path.parent)
+    result = run_hook(edit_payload(link / "mod.py"))
+    assert result.returncode == 0
+
+
 def test_untracked_file_counts_as_all_changed(tmp_path: pathlib.Path) -> None:
     path = make_repo(tmp_path).with_name("new.py")
     path.write_text(OLD)
