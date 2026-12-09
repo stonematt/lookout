@@ -16,7 +16,7 @@ Python 3.12 matches the VPS (`itri`) and CI. Tests need no secrets; commands tha
 Both run in CI on every PR into `dev`:
 
 ```bash
-.venv/bin/python -m pytest tests/ -q -p no:cacheprovider
+.venv/bin/python -m pytest tests/ -q -n auto -p no:cacheprovider
 cd web && npm run format:check && npm run lint && npm run build && npm test
 ```
 
