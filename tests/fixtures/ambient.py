@@ -13,7 +13,8 @@ them. With an `endDate` it returns only those in the 24 hours up to it,
 inclusive (`endDate - 24 h < dateutc <= endDate`), as the real API does
 (probed 2026-12-08, #753): an `endDate` more than 24 hours past the last
 reading before a gap returns an empty page, whatever the `limit`. The first
-device's records come from `history`, any other's from `histories[mac]`. An unknown MAC returns `[]`.
+device's records come from `history`, any other's from `histories[mac]`.
+An unknown MAC returns `[]`.
 Every call is kept in `calls` as `(path, params)`.
 
 `to_ambient_records(df)` and `devices_body(last_data)` turn archive rows (real
