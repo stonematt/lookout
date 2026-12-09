@@ -11,7 +11,8 @@ set -u
 dir="${CLAUDE_PROJECT_DIR:-$PWD}"
 py="$dir/.venv/bin/python"
 if [ ! -x "$py" ]; then
-  common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+  # --git-common-dir may be relative to $dir; cd makes it absolute on any git.
+  common=$(cd "$dir" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd) || exit 0
   py="$(dirname "$common")/.venv/bin/python"
 fi
 [ -x "$py" ] || exit 0

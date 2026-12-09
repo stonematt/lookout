@@ -25,14 +25,19 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
 
 BASE_REF = "origin/dev"
-GIT_TIMEOUT_S = 10
-TOOL_TIMEOUT_S = 20
+# The hook makes at most GIT_CALLS git calls and two tool runs. Their worst case
+# stays under the 60 s timeout in .claude/settings.json (a test holds this), so
+# the hook ends on its own terms instead of being killed mid-run.
+GIT_CALLS = 4
+GIT_TIMEOUT_S = 5
+TOOL_TIMEOUT_S = float(os.environ.get("LINT_HOOK_TOOL_TIMEOUT_S", "15"))
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 FLAKE8_ROW = re.compile(r"^(?P<path>.+?):(?P<line>\d+):\d+: ")
 PYDOCLINT_ROW = re.compile(r"^\s+(?P<line>\d+): (?P<text>DOC\d+: .*)$")

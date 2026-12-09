@@ -1,12 +1,16 @@
 """Tests for the lint hook in ``.claude/hooks``.
 
 The hook runs as Claude Code runs it: a subprocess fed a PostToolUse payload on
-stdin, against a throwaway git repository. The launcher ``venv-python.sh`` is
-tested for picking the project's ``.venv`` Python and for skipping without one.
+stdin, against a throwaway git repository. Fake lint tools in a fake ``bin``
+directory stand in for a missing, crashing or hanging flake8. The launcher
+``venv-python.sh`` is tested for picking the project's ``.venv`` Python and for
+skipping without one, and ``.claude/settings.json`` for wiring them together.
 
-Functions: the ``test_*`` cases and their helpers ``run_hook``, ``make_repo``.
+Functions: the ``test_*`` cases and their helpers ``git``, ``make_repo``,
+``run_hook``, ``edit_payload``, ``fake_bin`` and ``run_launcher``.
 """
 
+import importlib.util
 import json
 import os
 import pathlib
@@ -65,20 +69,42 @@ def make_repo(tmp_path: pathlib.Path) -> pathlib.Path:
     return path
 
 
-def run_hook(payload: object) -> subprocess.CompletedProcess:
+def run_hook(
+    payload: object, python: str = sys.executable
+) -> subprocess.CompletedProcess:
     """Run the hook with a payload on stdin, as Claude Code does.
 
     :param payload: the payload, JSON-encoded unless already a string
+    :param python: the interpreter; the hook takes its lint tools from its
+        directory
     :return: the finished process
     """
     data = payload if isinstance(payload, str) else json.dumps(payload)
     return subprocess.run(
-        [sys.executable, str(HOOK)],
+        [python, str(HOOK)],
         input=data,
         capture_output=True,
         text=True,
         timeout=60,
+        env={**os.environ, "LINT_HOOK_TOOL_TIMEOUT_S": "1"},
     )
+
+
+def fake_bin(tmp_path: pathlib.Path, tools: dict[str, str]) -> str:
+    """Make a ``bin`` directory with this Python and fake lint tools.
+
+    :param tmp_path: pytest's temporary directory
+    :param tools: each fake tool's name and its shell body
+    :return: the path of the ``python`` in that directory
+    """
+    bindir = tmp_path / "fakevenv" / "bin"
+    bindir.mkdir(parents=True)
+    (bindir / "python").symlink_to(sys.executable)
+    for name, body in tools.items():
+        tool = bindir / name
+        tool.write_text(f"#!/bin/sh\n{body}\n")
+        tool.chmod(0o755)
+    return str(bindir / "python")
 
 
 def edit_payload(path: pathlib.Path) -> dict:
@@ -112,6 +138,49 @@ def test_deleted_docstring_line_reports_its_function(tmp_path: pathlib.Path) -> 
     result = run_hook(edit_payload(path))
     assert result.returncode == 2
     assert "DOC101" in result.stderr
+
+
+def test_lines_committed_since_dev_count_as_changed(tmp_path: pathlib.Path) -> None:
+    path = make_repo(tmp_path)
+    repo = path.parent
+    git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
+    path.write_text(OLD + "\ny = '" + "b" * 90 + "'\n")
+    git(repo, "commit", "-q", "-am", "branch work")
+    result = run_hook(edit_payload(path))
+    assert result.returncode == 2
+    assert ":15:" in result.stderr
+    assert ":3:" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [
+        {},
+        {"flake8": "exit 3", "pydoclint": "exit 3"},
+        {"flake8": "sleep 30", "pydoclint": "sleep 30"},
+    ],
+    ids=["missing", "crash", "hang"],
+)
+def test_broken_tools_fail_open(tmp_path: pathlib.Path, tools: dict) -> None:
+    path = make_repo(tmp_path)
+    path.write_text(OLD + "\ny = '" + "b" * 90 + "'\n")
+    result = run_hook(edit_payload(path), python=fake_bin(tmp_path, tools))
+    assert result.returncode == 0
+
+
+def test_settings_wire_the_hook_within_its_timeout() -> None:
+    settings = json.loads((HOOKS.parent / "settings.json").read_text())
+    entries = settings["hooks"]["PostToolUse"]
+    entry = next(e for e in entries if "lint_changed_lines.py" in json.dumps(e))
+    assert {"Edit", "Write", "MultiEdit"} <= set(entry["matcher"].split("|"))
+    hook = entry["hooks"][0]
+    assert "venv-python.sh" in hook["command"]
+    assert "python3" not in hook["command"], "never the system Python"
+    spec = importlib.util.spec_from_file_location("lint_hook", HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    worst_case = module.GIT_CALLS * module.GIT_TIMEOUT_S + 2 * module.TOOL_TIMEOUT_S
+    assert worst_case < hook["timeout"]
 
 
 def test_untracked_file_counts_as_all_changed(tmp_path: pathlib.Path) -> None:
