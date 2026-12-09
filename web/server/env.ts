@@ -6,7 +6,8 @@
  * `STORJ_BUCKET`, `AMBIENT_ACCOUNTS` (named accounts) or `AMBIENT_API_KEY`
  * (one account), `AMBIENT_APPLICATION_KEY`, and optionally
  * `AMBIENT_ENDPOINT`. Which stations are served, and the default one, come
- * from the station index on Storj (#272), not from the env.
+ * from the station index on Storj (#272), narrowed and ordered by the
+ * optional `SITE_STATIONS` (#751, `server/site-stations.ts`).
  */
 import {
   AmbientAccountsError,
@@ -16,6 +17,7 @@ import {
 } from "./ambient.js";
 import type { ReadSources } from "./handlers.js";
 import { errorResponse } from "./handlers.js";
+import { siteStationsReader } from "./site-stations.js";
 import { storjCurveReader, storjReader, storjStationsReader } from "./storj.js";
 
 /** What every read function needs. */
@@ -73,7 +75,7 @@ export function sourcesFromEnv(
     bucket: value("STORJ_BUCKET"),
   };
   const sources: ReadSources = {
-    readStations: storjStationsReader(storj, fetchImpl),
+    readStations: siteStationsReader(storjStationsReader(storj, fetchImpl), env.SITE_STATIONS),
     readSnapshot: storjReader(storj, fetchImpl),
     readCurve: storjCurveReader(storj, fetchImpl),
   };
