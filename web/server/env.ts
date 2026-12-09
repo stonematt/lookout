@@ -5,11 +5,13 @@
  * `STORJ_ACCESS_KEY_ID`, `STORJ_SECRET_ACCESS_KEY`, `STORJ_ENDPOINT_URL`,
  * `STORJ_BUCKET`, `AMBIENT_API_KEY`, `AMBIENT_APPLICATION_KEY`, and
  * optionally `AMBIENT_ENDPOINT`. Which stations are served, and the default
- * one, come from the station index on Storj (#272), not from the env.
+ * one, come from the station index on Storj (#272), narrowed and ordered by
+ * the optional `SITE_STATIONS` (#751, `server/site-stations.ts`).
  */
 import { DEFAULT_AMBIENT_ENDPOINT, ambientReader } from "./ambient.js";
 import type { ReadSources } from "./handlers.js";
 import { errorResponse } from "./handlers.js";
+import { siteStationsReader } from "./site-stations.js";
 import { storjCurveReader, storjReader, storjStationsReader } from "./storj.js";
 
 /** What every read function needs. */
@@ -60,7 +62,7 @@ export function sourcesFromEnv(
     bucket: value("STORJ_BUCKET"),
   };
   const sources: ReadSources = {
-    readStations: storjStationsReader(storj, fetchImpl),
+    readStations: siteStationsReader(storjStationsReader(storj, fetchImpl), env.SITE_STATIONS),
     readSnapshot: storjReader(storj, fetchImpl),
     readCurve: storjCurveReader(storj, fetchImpl),
   };
