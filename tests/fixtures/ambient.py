@@ -19,6 +19,13 @@ device's records come from `history`, any other's from `histories[mac]`.
 An unknown MAC returns `[]`.
 Every call is kept in `calls` as `(path, params)`.
 
+Named accounts (#747): the fake answers by API key. `accounts` maps an API
+key to that account's `/devices` body; a key not in it is served `devices`,
+so a test with no accounts set sees one account as before. A key's history
+request for a MAC its account does not list is refused with 401
+`device-not-on-account`. A key in `failing` is refused with 401
+`apiKey-invalid` on every request, as Ambient answers a revoked key.
+
 `to_ambient_records(df)` and `devices_body(last_data)` turn archive rows (real
 or from `build_archive`) into those bodies, e.g. to serve a live span that
 runs ahead of a synthetic archive with a matching `lastData`.
@@ -27,7 +34,7 @@ runs ahead of a synthetic archive with a matching `lastData`.
 import copy
 import json
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import pandas as pd
 
@@ -158,7 +165,27 @@ class AmbientReplay:
         self.history = sorted(records, key=lambda r: r["dateutc"], reverse=True)
         # Other devices' history, by MAC, served as given (newest first).
         self.histories: Dict[str, List[Dict]] = {}
+        # Each named account's `/devices` body, by API key; keys refused.
+        self.accounts: Dict[str, List[Dict]] = {}
+        self.failing: Set[str] = set()
         self.calls: List[Tuple[str, Dict]] = []
+
+    def _refusal(self, path: str, params: Dict) -> Optional[FakeResponse]:
+        """
+        Refuse a request whose key fails, or whose account lacks the MAC.
+
+        :param path: The request path, from `/devices`.
+        :param params: Query params; `apiKey` picks the account.
+        :return: A 401 response, or None when the request may be answered.
+        """
+        key = params.get("apiKey")
+        if key in self.failing:
+            return FakeResponse({"error": "apiKey-invalid"}, status_code=401)
+        if path != "/devices" and key in self.accounts:
+            mac = path.removeprefix("/devices/")
+            if mac not in {d.get("macAddress") for d in self.accounts[key]}:
+                return FakeResponse({"error": "device-not-on-account"}, status_code=401)
+        return None
 
     def __call__(
         self, url: str, params: Optional[Dict] = None, **_: object
@@ -173,8 +200,11 @@ class AmbientReplay:
         params = dict(params or {})
         path = "/devices" + url.split("/devices", 1)[1] if "/devices" in url else url
         self.calls.append((path, params))
+        refused = self._refusal(path, params)
+        if refused is not None:
+            return refused
         if path == "/devices":
-            return FakeResponse(self.devices)
+            return FakeResponse(self.accounts.get(params.get("apiKey"), self.devices))
         mac = path.removeprefix("/devices/")
         if mac in self.histories:
             records = self.histories[mac]

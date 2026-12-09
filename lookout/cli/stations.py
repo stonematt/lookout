@@ -6,11 +6,15 @@ Usage:
     python -m lookout.cli.stations add <MAC> [--bucket lookout]
 
 Commands:
-    scan  List every device on the Ambient account (MAC and Ambient name),
-          marking which are in the station inventory, and any inventory
-          station the account no longer lists. Writes nothing.
-    add   Add one station. It must be on the account and not in the
-          inventory. Then it gets an archive: one stored for the MAC is
+    scan  List every device on every Ambient account (MAC, Ambient name and
+          account name), marking which are in the station inventory, and
+          any inventory station no account lists. An account whose key
+          failed is named, with why, and its devices are not listed.
+          Writes nothing.
+    add   Add one station. It must be on an Ambient account (the first
+          account, in list order, that lists it; the report names it) and
+          not in the inventory. Then it gets an archive, built with that
+          account's key: one stored for the MAC is
           adopted as it is, never rewritten; with none stored, the first
           archive is built from Ambient's history, from the earliest
           reading Ambient holds forward to the newest across gaps of any
@@ -27,7 +31,9 @@ Commands:
 `add` is an archive writer: it takes the archive-writer lock (#244) before
 any work, and exits 1 naming the lock file when another writer holds it.
 `scan` takes no lock. Every Ambient request goes through the client's
-throttle (a second before each). Exit status: 0 done, 1 refused or failed.
+throttle (a second before each). The accounts are the named Ambient accounts
+(`secrets_loader.get_ambient_accounts`); output names an account only by its
+name, never its key. Exit status: 0 done, 1 refused or failed.
 """
 
 import argparse
@@ -37,7 +43,7 @@ from typing import Callable, Dict, List, Optional
 import pandas as pd
 
 import lookout.api.awn_controller as awn
-from lookout.api.ambient_client import StationNotFoundError, find_station, get_devices
+from lookout.api.ambient_client import DeviceScan, StationNotFoundError, scan_devices
 from lookout.config import DEFAULT_BUCKET
 from lookout.storage import archive_store, station_inventory, storj
 from lookout.utils.archive_lock import ArchiveLockHeld, writer_lock
@@ -71,21 +77,33 @@ def device_name(device: Dict) -> str:
     return str((device.get("info") or {}).get("name") or "(unnamed)")
 
 
-def account_devices() -> List[Dict]:
+def failures(scan: DeviceScan) -> List[str]:
     """
-    The account's devices, refusing an empty list.
+    One line per account whose `/devices` failed, by name, never by key.
 
-    :return: The `/devices` body.
-    :raises Refused: If Ambient lists no device: an API error, wrong keys,
-        or no station on the account, none of which `scan` can tell apart.
+    :param scan: The accounts' devices.
+    :return: The lines, in account order.
     """
-    devices = get_devices()
-    if not devices:
-        raise Refused(
-            "Ambient returned no devices (API error, wrong keys, or no station "
-            "on the account)"
-        )
-    return devices
+    return [f"Account {name} failed: {why}" for name, why in scan.failed.items()]
+
+
+def account_devices() -> DeviceScan:
+    """
+    Every account's devices, refusing when no account lists one.
+
+    :return: The scan, each device tagged with its account.
+    :raises Refused: If no account lists a device: every account failed
+        (each named), or none has a station.
+    """
+    scan = scan_devices()
+    if scan.devices:
+        return scan
+    if scan.failed:
+        raise Refused("Ambient returned no devices. " + " ".join(failures(scan)))
+    raise Refused(
+        "Ambient returned no devices (API error, wrong keys, or no station "
+        "on the account)"
+    )
 
 
 def span(archive: pd.DataFrame) -> str:
@@ -105,36 +123,54 @@ def span(archive: pd.DataFrame) -> str:
 
 def cmd_scan(args: argparse.Namespace) -> int:
     """
-    List the account's devices and mark inventory membership; write nothing.
+    List every account's devices and mark inventory membership; write nothing.
 
     :param args: Parsed arguments.
     :return: 0.
-    :raises Refused: If Ambient lists no device.
+    :raises Refused: If no account lists a device.
     :raises StorageReadError: If the inventory read failed or it is corrupt.
     """
-    devices = account_devices()
+    scan = account_devices()
     inventory = station_inventory.read_inventory(args.bucket)
 
-    emit(f"Devices on the Ambient account: {len(devices)}")
-    listed = set()
-    for device in devices:
-        mac = str(device.get("macAddress", ""))
+    if len(scan.accounts) == 1:
+        emit(f"Devices on the Ambient account: {len(scan.devices)}")
+    else:
+        emit(
+            f"Devices on the Ambient accounts ({', '.join(scan.accounts)}): "
+            f"{len(scan.devices)}"
+        )
+    for line in failures(scan):
+        emit(f"{line}; its devices are not listed.")
+    # The account each MAC is used from: the first, in list order, to list it.
+    used_from: Dict[str, str] = {}
+    for listed in scan.devices:
+        mac = str(listed.device.get("macAddress", ""))
         position = inventory.position(mac) if inventory else None
-        if position is None:
+        if mac.upper() in used_from:
+            mark = f"also on account {used_from[mac.upper()]}, which is used"
+        elif position is None:
             mark = "not in the inventory"
         else:
-            listed.add(mac.upper())
             mark = f"in the inventory, #{position}"
             if position == 1:
                 mark += " (default station)"
-        emit(f"  {mac:<17}  {device_name(device):<24}  {mark}")
+        used_from.setdefault(mac.upper(), listed.account)
+        name = device_name(listed.device)
+        emit(f"  {mac:<17}  {name:<24}  {listed.account:<12}  {mark}")
 
     if inventory is None:
         emit("No station inventory is stored yet; the first `add` seeds it.")
         return 0
-    missing = [m for m in inventory.macs if m.upper() not in listed]
-    for mac in missing:
-        emit(f"  {mac:<17}  {'(not on the account)':<24}  in the inventory")
+    if scan.failed:
+        absent = "(not on a working account)"
+    elif len(scan.accounts) == 1:
+        absent = "(not on the account)"
+    else:
+        absent = "(not on any account)"
+    for mac in inventory.macs:
+        if mac.upper() not in used_from:
+            emit(f"  {mac:<17}  {absent:<24}  {'':<12}  in the inventory")
     emit(f"Station inventory: {', '.join(inventory.macs)}")
     return 0
 
@@ -180,23 +216,29 @@ def cmd_add(args: argparse.Namespace) -> int:
 
     :param args: Parsed arguments; `args.mac` is the station.
     :return: 0 when added.
-    :raises Refused: If Ambient lists no device or not this MAC, the MAC is
-        already in the inventory, or Ambient holds no reading for it.
+    :raises Refused: If no account lists the MAC (the refusal names the
+        MACs they do list), the MAC is already in the inventory, or Ambient
+        holds no reading for it.
     :raises StorageReadError: If the inventory or archive read failed.
     :raises BackupError: If the inventory backup failed.
     :raises StorageWriteError: If a save failed.
     """
-    devices = account_devices()
+    scan = account_devices()
     try:
-        device = find_station(devices, args.mac)
-    except StationNotFoundError:
-        listed = ", ".join(str(d.get("macAddress")) for d in devices)
+        found = scan.locate(args.mac)
+    except StationNotFoundError as e:
+        if len(scan.accounts) > 1 or scan.failed:
+            raise Refused(str(e).removeprefix("Station ")) from None
         raise Refused(
             f"{args.mac.strip().upper()} is not on the Ambient account "
-            f"(it lists: {listed})"
+            f"(it lists: {', '.join(scan.macs())})"
         ) from None
+    for line in failures(scan):
+        emit(line)
+    device = found.device
     mac = device["macAddress"]
     name = device_name(device)
+    emit(f"Found {mac} ({name}) on Ambient account {found.account}.")
     inventory = station_inventory.read_inventory(args.bucket)
     if inventory is not None and mac in inventory:
         raise Refused(
@@ -239,7 +281,7 @@ def build_parser() -> argparse.ArgumentParser:
         sub.set_defaults(handler=handler)
         return sub
 
-    command("scan", cmd_scan, "List the account's devices; write nothing")
+    command("scan", cmd_scan, "List every account's devices; write nothing")
     add = command("add", cmd_add, "Add a station to the inventory")
     add.add_argument("mac", help="The station's MAC, as `scan` lists it")
     return parser
