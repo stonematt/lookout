@@ -219,10 +219,11 @@ AMBIENT_ACCOUNTS=matt:<api key>,kurt:<api key>
 Each entry is a short name, a colon, and that account's API key; entries are
 separated by commas. A name is 1 to 32 letters, digits, `_`, `.` or `-`,
 starting with a letter or digit (`matt`, `kestrel`), so an Ambient key (64
-characters) can never pass for one. `AMBIENT_APPLICATION_KEY` stays one key, shared by every
-account. When `AMBIENT_ACCOUNTS` is set it replaces `AMBIENT_API_KEY`; when it
-is unset or blank, `AMBIENT_API_KEY` is the one account, named `default`. `/current`
-needs one of the two, and answers 500 naming both when neither is set.
+characters) can never pass for one. `AMBIENT_APPLICATION_KEY` stays one key,
+shared by every account. When `AMBIENT_ACCOUNTS` is set it replaces
+`AMBIENT_API_KEY`; when it is unset or blank, `AMBIENT_API_KEY` is the one
+account, named `default`. `/current` needs one of the two, and answers 500
+naming both when neither is set.
 
 For each `/current` read, the function asks each account's `/devices` in list
 order and uses the first device whose MAC matches; later accounts are not
