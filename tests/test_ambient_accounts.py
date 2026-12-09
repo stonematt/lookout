@@ -152,6 +152,19 @@ def test_a_failed_first_account_passes_to_the_next(accounts, no_key_anywhere):
     assert found.account == "kurt"
 
 
+def test_a_failed_account_passed_over_is_logged_by_name_never_its_key(accounts, caplog):
+    accounts.failing.add(MATT_KEY)
+    caplog.set_level(logging.DEBUG)
+
+    assert ambient_client.locate_station(OTHER_MAC).account == "kurt"
+
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("matt" in r.getMessage() for r in warnings)
+    assert not any("kurt" in r.getMessage() for r in warnings)
+    for key in (MATT_KEY, KURT_KEY, APP_KEY):
+        assert key not in caplog.text
+
+
 def test_a_station_no_account_lists_names_the_listed_macs_and_failed_accounts(
     accounts, no_key_anywhere
 ):

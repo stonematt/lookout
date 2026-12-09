@@ -217,10 +217,13 @@ AMBIENT_ACCOUNTS=matt:<api key>,kurt:<api key>
 ```
 
 Each entry is a short name, a colon, and that account's API key; entries are
-separated by commas. `AMBIENT_APPLICATION_KEY` stays one key, shared by every
-account. When `AMBIENT_ACCOUNTS` is set it replaces `AMBIENT_API_KEY`; when it
-is unset, `AMBIENT_API_KEY` is the one account, named `default`. `/current`
-needs one of the two, and answers 500 naming both when neither is set.
+separated by commas. A name is 1 to 32 letters, digits, `_`, `.` or `-`,
+starting with a letter or digit (`matt`, `kestrel`), so an Ambient key (64
+characters) can never pass for one. `AMBIENT_APPLICATION_KEY` stays one key,
+shared by every account. When `AMBIENT_ACCOUNTS` is set it replaces
+`AMBIENT_API_KEY`; when it is unset or blank, `AMBIENT_API_KEY` is the one
+account, named `default`. `/current` needs one of the two, and answers 500
+naming both when neither is set.
 
 For each `/current` read, the function asks each account's `/devices` in list
 order and uses the first device whose MAC matches; later accounts are not
@@ -231,9 +234,11 @@ read counts as failed (cached for 15 seconds) and the log names each failed
 account. Every log line and response names an account, never its key.
 
 A malformed `AMBIENT_ACCOUNTS` (an empty entry, an entry with no `:`, no
-name or no key, or a repeated name) makes `/current` answer 500 naming the
-entry by position only, so it never echoes a key, even from an entry written
-key first. The other read functions do not read it.
+name or no key, a name that is not a short label, or a repeated name) makes
+`/current` answer 500 naming the entry by position only, so it never echoes a
+key, even from an entry written key first. The other read functions do not
+read it. The Python side (`lookout/secrets_loader.py`) parses the same
+variable by the same rules, with the same messages.
 
 ### Serving some stations (`SITE_STATIONS`)
 

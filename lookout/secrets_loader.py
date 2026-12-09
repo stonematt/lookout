@@ -19,9 +19,14 @@ The named Ambient accounts are the one list-shaped secret, read by
 `get_ambient_accounts()`: the `AMBIENT_ACCOUNTS` env var
 (`<name>:<key>,<name>:<key>`), which replaces the file's list whole, else the
 file's `[[ambient_accounts]]` tables (each `name` and `api_key`), else one
-account named `default` holding `AMBIENT_API_KEY`. List order is the order the
-accounts are tried. A duplicate or empty name, or an entry without a key, is
-an `AccountsConfigError` naming the entry by number and name, never its key.
+account named `default` holding `AMBIENT_API_KEY`; a blank `AMBIENT_ACCOUNTS`
+counts as unset. List order is the order the accounts are tried. An account
+name is a short label (`ACCOUNT_NAME_PATTERN`: 1-32 letters, digits, `_`, `.`
+or `-`, starting with a letter or digit), so a key can never pass for one. An
+empty entry, an entry without a name or key, a name that is not a short label,
+or a repeated name is an `AccountsConfigError` naming the entry by position
+only, never its name or key. The site's parser (`web/server/ambient.ts`) keeps
+the same rules and wording.
 `AMBIENT_APPLICATION_KEY` stays one key, shared by every account.
 
 Non-secret settings (`SETTING_NAMES`: `DEV_MODE`) come from the same sources
@@ -41,6 +46,7 @@ Example:
 """
 
 import os
+import re
 import stat
 import tomllib
 from dataclasses import dataclass, field
@@ -85,6 +91,11 @@ SETTING_NAMES: Tuple[str, ...] = tuple(SETTING_PATHS)
 ACCOUNTS_ENV = "AMBIENT_ACCOUNTS"
 ACCOUNTS_TABLE = "ambient_accounts"
 DEFAULT_ACCOUNT = "default"
+# An account name is a short label: it is printed in logs, `stations` output
+# and the status document, so a key must never pass for one (an Ambient key is
+# 64 characters). The site's parser uses the same pattern.
+ACCOUNT_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
+NAME_RULE = "1-32 letters, digits, _ . or -, starting with a letter or digit"
 
 
 class MissingSecretError(KeyError):
@@ -202,16 +213,18 @@ def get_setting(name: str, default: Optional[str] = None) -> Optional[str]:
     return default if value is None else value
 
 
-def _entry_label(source: str, number: int, name: str) -> str:
+def _entry_label(source: str, number: int) -> str:
     """
-    Name one account entry for an error, by its number and name, never its key.
+    Name one account entry for an error, by its position only.
+
+    An entry written key first, or all key, would otherwise echo the key, so
+    neither its name nor its key is ever part of the label.
 
     :param source: Where the list came from (the env var or the file).
     :param number: The entry's position, from 1.
-    :param name: Its name, possibly empty.
-    :return: E.g. "AMBIENT_ACCOUNTS entry 2 (kurt)".
+    :return: E.g. "AMBIENT_ACCOUNTS entry 2".
     """
-    return f"{source} entry {number}" + (f" ({name})" if name else "")
+    return f"{source} entry {number}"
 
 
 def _check_accounts(
@@ -223,17 +236,20 @@ def _check_accounts(
     :param source: Where the list came from, for the error.
     :param entries: The pairs in list order, names and keys stripped.
     :return: The accounts, in the same order.
-    :raises AccountsConfigError: If a name is empty or repeated, or a key is
-        missing; the message names the entry, never a key.
+    :raises AccountsConfigError: If a name is empty, repeated or not a short
+        label, or a key is missing; the message names the entry by position,
+        never its name or key.
     """
     accounts: List[AmbientAccount] = []
     seen: Dict[str, int] = {}
     for number, (name, key) in enumerate(entries, start=1):
-        label = _entry_label(source, number, name)
+        label = _entry_label(source, number)
         if not name:
-            raise AccountsConfigError(f"{label} has an empty name")
+            raise AccountsConfigError(f"{label} has no name")
         if not key:
-            raise AccountsConfigError(f"{label} has no API key")
+            raise AccountsConfigError(f"{label} has no key")
+        if not ACCOUNT_NAME_PATTERN.fullmatch(name):
+            raise AccountsConfigError(f"{label} has a name that is not {NAME_RULE}")
         if name in seen:
             raise AccountsConfigError(f"{label} repeats the name of entry {seen[name]}")
         seen[name] = number
@@ -245,12 +261,18 @@ def _env_accounts(value: str) -> List[AmbientAccount]:
     """
     Parse the `AMBIENT_ACCOUNTS` env var, `<name>:<key>,<name>:<key>`.
 
-    :param value: The env var's value, not empty.
+    :param value: The env var's value, not blank.
     :return: The accounts, in the order given.
-    :raises AccountsConfigError: If an entry is malformed.
+    :raises AccountsConfigError: If an entry is empty, has no `:`, or is
+        malformed; the message names the entry by position only.
     """
     entries = []
-    for entry in value.split(","):
+    for number, entry in enumerate(value.split(","), start=1):
+        label = _entry_label(ACCOUNTS_ENV, number)
+        if not entry.strip():
+            raise AccountsConfigError(f"{label} is empty")
+        if ":" not in entry:
+            raise AccountsConfigError(f"{label} is not <name>:<key>")
         name, _, key = entry.partition(":")
         entries.append((name.strip(), key.strip()))
     return _check_accounts(ACCOUNTS_ENV, entries)
@@ -275,7 +297,7 @@ def _file_accounts(tables: Any) -> List[AmbientAccount]:
     for number, table in enumerate(tables, start=1):
         if not isinstance(table, dict):
             raise AccountsConfigError(
-                f"{_entry_label(source, number, '')} is not a table with name "
+                f"{_entry_label(source, number)} is not a table with name "
                 "and api_key"
             )
         name = str(table.get("name") or "").strip()
@@ -289,16 +311,17 @@ def get_ambient_accounts() -> List[AmbientAccount]:
     The named Ambient accounts, in the order a station's device is looked for.
 
     The `AMBIENT_ACCOUNTS` env var replaces the file's `[[ambient_accounts]]`
-    list whole. With neither set, the one account is `default`, holding
-    `AMBIENT_API_KEY`, so a single-key setup needs no change.
+    list whole; a blank one counts as unset. With neither set, the one
+    account is `default`, holding `AMBIENT_API_KEY`, so a single-key setup
+    needs no change.
 
     :return: At least one account.
     :raises AccountsConfigError: If the list is malformed.
     :raises MissingSecretError: If no list is set and `AMBIENT_API_KEY` is
         not set either.
     """
-    value = os.environ.get(ACCOUNTS_ENV)
-    if value:
+    value = os.environ.get(ACCOUNTS_ENV, "")
+    if value.strip():
         return _env_accounts(value)
     tables = _read_file(SECRETS_FILE).get(ACCOUNTS_TABLE)
     if tables:

@@ -1051,6 +1051,17 @@ def write_statuses(
             built_at_ms: Optional[int] = None,
             reason: Optional[str] = None,
         ) -> RunStatus:
+            """
+            One station's status document for this run.
+
+            :param mac: The station's MAC address.
+            :param failure: The station's error class name, or None when it
+                published clean.
+            :param built_at_ms: When its snapshot was built, or None.
+            :param reason: The failure in words fit for the public status
+                document, or None.
+            :return: The status, stamped with the run's code and times.
+            """
             return RunStatus(
                 station_mac=mac,
                 code=code,

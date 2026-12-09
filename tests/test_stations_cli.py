@@ -829,4 +829,4 @@ class TestNamedAccounts:
         status, out = run_logged(["scan"], capsys, caplog)
 
         assert status == 1
-        assert "entry 2 (matt) repeats the name of entry 1" in out
+        assert "entry 2 repeats the name of entry 1" in out
