@@ -1200,12 +1200,7 @@ def main() -> None:
         scan = scan_devices()
         for account, why in scan.failed.items():
             logger.error(f"❌ Ambient account {account} failed: {why}")
-        listed, seen = [], set()
-        for found in scan.devices:
-            key = str(found.device.get("macAddress", "")).upper()
-            if key not in seen:
-                seen.add(key)
-                listed.append(found)
+        listed = [scan.locate(mac) for mac in scan.macs()]
         if not listed:
             logger.error("❌ No devices found or no connection to Ambient Network.")
             return

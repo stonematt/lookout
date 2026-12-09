@@ -234,7 +234,7 @@ class AmbientReplay:
 
 def on_two_accounts(
     monkeypatch: pytest.MonkeyPatch,
-    replay: "AmbientReplay",
+    replay: AmbientReplay,
     matt: Sequence[str],
     kurt: Sequence[str],
 ) -> None:

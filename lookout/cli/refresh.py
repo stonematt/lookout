@@ -301,13 +301,13 @@ def load_stations(bucket: str) -> List[StationRun]:
         except StationNotFoundError as e:
             with station_context(None, mac):
                 logger.error(f"Station {mac} failed: {e}")
-            station_run.error, station_run.reason = e, unlisted_reason(mac, scan)
+            station_run.error, station_run.reason = e, _unlisted_reason(mac, scan)
         runs.append(station_run)
     logger.info(f"Refreshing {', '.join(r.mac for r in runs)}")
     return runs
 
 
-def unlisted_reason(mac: str, scan: DeviceScan) -> str:
+def _unlisted_reason(mac: str, scan: DeviceScan) -> str:
     """
     Why a station has no device this run, for its public status document.
 
@@ -317,14 +317,15 @@ def unlisted_reason(mac: str, scan: DeviceScan) -> str:
     :param mac: The station's MAC, as the station inventory spells it.
     :param scan: The run's scan of every account.
     :return: The reason: that no account lists the station, or that no
-        working one does, naming each account whose `/devices` failed.
+        working one does, naming each account whose `/devices` failed (one
+        of which may hold it; the run cannot tell which).
     """
     if not scan.failed:
         return f"Station {mac} is not listed by any Ambient account"
     failed = ", ".join(f"account {name}" for name in scan.failed)
     return (
         f"Station {mac} is not listed by any working Ambient account; "
-        f"the device list failed for {failed}"
+        f"the device list could not be read for {failed}"
     )
 
 
@@ -1026,9 +1027,8 @@ def write_statuses(
     had its stations (`runs` is None: the lock, the inventory read or the
     device list), every station the inventory lists gets a failed document
     naming the run's error. A station no working Ambient account lists
-    has its reason written too (`StationRun.reason`); with no readable
-    inventory there is no station
-    to write one for, and that is logged.
+    has its reason written too (`StationRun.reason`). With no readable
+    inventory there is no station to write one for, and that is logged.
 
     The end time is read here, inside the guard, so nothing about the
     status documents can raise out of `main`'s `finally` and replace the
@@ -1044,11 +1044,29 @@ def write_statuses(
     """
     try:
         ended = to_ms(clock())
+
+        def stamp(
+            mac: str,
+            failure: Optional[str],
+            built_at_ms: Optional[int] = None,
+            reason: Optional[str] = None,
+        ) -> RunStatus:
+            return RunStatus(
+                station_mac=mac,
+                code=code,
+                started_at_ms=to_ms(started),
+                ended_at_ms=ended,
+                outcome="ok" if failure is None else "failed",
+                error=failure,
+                built_at_ms=built_at_ms,
+                reason=reason,
+            )
+
         if runs is None:
-            outcomes = [(mac, error, None, None) for mac in _inventory_macs(bucket)]
+            statuses = [stamp(mac, error) for mac in _inventory_macs(bucket)]
         else:
-            outcomes = [
-                (
+            statuses = [
+                stamp(
                     station_run.mac,
                     None if station_run.ok else type(station_run.error).__name__,
                     (
@@ -1060,20 +1078,8 @@ def write_statuses(
                 )
                 for station_run in runs
             ]
-        for mac, failure, built_at_ms, reason in outcomes:
-            publish_status(
-                RunStatus(
-                    station_mac=mac,
-                    code=code,
-                    started_at_ms=to_ms(started),
-                    ended_at_ms=ended,
-                    outcome="ok" if failure is None else "failed",
-                    error=failure,
-                    built_at_ms=built_at_ms,
-                    reason=reason,
-                ),
-                bucket,
-            )
+        for status in statuses:
+            publish_status(status, bucket)
     except Exception as e:
         logger.error(f"Status document not written: {type(e).__name__}: {e}")
 

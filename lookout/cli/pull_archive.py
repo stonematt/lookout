@@ -88,7 +88,7 @@ def pull_archive_to_local(bucket_name: str, mac_address: str = None) -> str:
     return str(local_path)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Pull weather archive from S3 to local storage"
     )
