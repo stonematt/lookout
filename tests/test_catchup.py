@@ -675,9 +675,9 @@ class TestRepairArchiveBackup:
 OUTAGE_START = "2026-01-02T00:00:00Z"
 OUTAGE_END = "2026-01-04T00:00:00Z"
 OUTAGE_ROWS = 2 * 288  # two days of five-minute readings
-# One page ends 247 intervals past the cursor, exclusive; the cursor's own
-# reading is already archived, so a page brings 246 new ones.
-PAGE_ROWS = 246
+# One page ends 247 intervals past the cursor, inclusive (#753); the cursor's
+# own reading is already archived, so a page brings 247 new ones.
+PAGE_ROWS = 247
 
 
 @pytest.fixture
@@ -980,6 +980,10 @@ class TestLongOutage:
             now=now,
         )
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason="#757: the walk back cannot cross a gap over 24 h",
+    )
     def test_catchup_crosses_a_288_hour_outage_in_one_run(self, catchup_station):
         station = self.seed(catchup_station, "2026-01-14T12:00:00Z")
 

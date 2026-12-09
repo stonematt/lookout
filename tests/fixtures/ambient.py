@@ -8,9 +8,13 @@ archive in the three hours after the real slice ends (see
 
 `AmbientReplay` stands in for `requests.get` inside
 `lookout.api.ambient_client`. `/devices` returns the devices body;
-`/devices/{mac}` returns history records with `dateutc < endDate` (when
-given), newest first, at most `limit` of them: the first device's from
-`history`, any other's from `histories[mac]`. An unknown MAC returns `[]`.
+`/devices/{mac}` returns history records newest first, at most `limit` of
+them. With an `endDate` it returns only those in the 24 hours up to it,
+inclusive (`endDate - 24 h < dateutc <= endDate`), as the real API does
+(probed 2026-12-08, #753): an `endDate` more than 24 hours past the last
+reading before a gap returns an empty page, whatever the `limit`. The first
+device's records come from `history`, any other's from `histories[mac]`.
+An unknown MAC returns `[]`.
 Every call is kept in `calls` as `(path, params)`.
 
 `to_ambient_records(df)` and `devices_body(last_data)` turn archive rows (real
@@ -28,6 +32,9 @@ import pandas as pd
 from tests.fixtures.archive import FAKE_MAC, STATION_TZ
 
 AMBIENT_DIR = Path(__file__).parent / "ambient"
+
+# A history page holds the readings in the 24 hours up to its `endDate`.
+PAGE_WINDOW_MS = 24 * 3600 * 1000
 
 
 # Columns the archive carries that Ambient's history endpoint does not send.
@@ -171,5 +178,5 @@ class AmbientReplay:
             return FakeResponse([])
         if params.get("endDate") is not None:
             end = int(params["endDate"])
-            records = [r for r in records if r["dateutc"] < end]
+            records = [r for r in records if end - PAGE_WINDOW_MS < r["dateutc"] <= end]
         return FakeResponse(records[: int(params.get("limit", 288))])
