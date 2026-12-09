@@ -356,9 +356,11 @@ def locate_station(mac: str) -> AccountDevice:
     Find a station's device and the account that lists it.
 
     The accounts are asked in list order, stopping at the first that lists
-    the MAC; an account whose `/devices` fails is passed over. The account
-    is remembered, so the station's history fetches use its key. With one
-    account this is `find_station(get_devices(), mac)`, as before.
+    the MAC; an account whose `/devices` fails is passed over, and logged
+    by name (never its key) as a warning when a later account lists the
+    station. The account is remembered, so the station's history fetches
+    use its key. With one account this is `find_station(get_devices(), mac)`,
+    as before.
 
     :param mac: The station's MAC address, any case.
     :return: The device and its account's name.
@@ -381,6 +383,8 @@ def locate_station(mac: str) -> AccountDevice:
             continue
         for device in devices:
             if str(device.get("macAddress", "")).upper() == wanted:
+                for name, reason in failed.items():
+                    logger.warning(f"Ambient account {name} skipped: {reason}")
                 _remember(wanted, account)
                 return AccountDevice(account.name, device)
             if str(device.get("macAddress")) not in listed:
