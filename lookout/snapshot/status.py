@@ -23,6 +23,10 @@ Its fields:
   exception's message can carry a URL or a key, and this document is public.
 - `built_at_ms`: the `built_at_ms` of the snapshot this run published for
   the station, or null when it published none.
+- `reason`: present only when the run can say why in words it composed
+  itself, never from an exception or a response: a station no working
+  Ambient account lists (#749) gets one naming the station and each
+  account whose device list failed, never a key. Absent otherwise.
 
 Offers `CodeVersion`, `code_version` (version and SHA, read at run time from
 the checkout), `RunStatus`, `status_key` and `publish_status`, which never
@@ -116,6 +120,8 @@ class RunStatus:
     :param error: The failure's exception class name; None when none raised.
     :param built_at_ms: The published snapshot's `built_at_ms`; None when it
         published none.
+    :param reason: Why it failed, in words with no key in them; None for
+        no `reason` in the document.
     """
 
     station_mac: str
@@ -125,6 +131,7 @@ class RunStatus:
     outcome: Outcome
     error: Optional[str] = None
     built_at_ms: Optional[int] = None
+    reason: Optional[str] = None
 
     def document(self) -> Dict:
         """
@@ -132,7 +139,7 @@ class RunStatus:
 
         :return: The JSON-ready dict.
         """
-        return {
+        document = {
             "kind": "status",
             "station_mac": self.station_mac,
             "version": self.code.version,
@@ -143,6 +150,9 @@ class RunStatus:
             "error": self.error,
             "built_at_ms": self.built_at_ms,
         }
+        if self.reason is not None:
+            document["reason"] = self.reason
+        return document
 
 
 def status_key(mac: str) -> str:

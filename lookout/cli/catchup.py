@@ -14,11 +14,12 @@ first (#244); `--dry-run` alone takes none.
 
 Usage:
     python catchup.py --bucket lookout [--dry-run] [--pages 20] [--repair-archive]
+        [--station MAC]
 """
 
 import argparse
 import sys
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 import pandas as pd
 
@@ -155,7 +156,13 @@ def fetch_delta(device: Dict, newest_ms: int, pages: int) -> pd.DataFrame:
     return fetched
 
 
-def main(bucket_name: str, dry_run: bool, pages: int, repair_archive: bool) -> None:
+def main(
+    bucket_name: str,
+    dry_run: bool,
+    pages: int,
+    repair_archive: bool,
+    station: Optional[str] = None,
+) -> None:
     """
     Update archived weather data or repair archive schema.
 
@@ -163,21 +170,24 @@ def main(bucket_name: str, dry_run: bool, pages: int, repair_archive: bool) -> N
     :param dry_run: If True, simulate actions without modifying data.
     :param pages: Maximum number of pages to retrieve during update.
     :param repair_archive: If True, validate/fix archive only (optionally dry-run).
+    :param station: The station's MAC (`--station`); None for the default
+        station, the station inventory's first.
     :raises ArchiveLockHeld: If a run that writes (any but `--dry-run`)
         finds another archive writer holding the lock (#244); raised before
         anything is read or written.
     :raises StorageReadError: If the station inventory or the archive is
         missing or cannot be read; raised before anything is written.
-    :raises StationNotFoundError: If the default station (the station
-        inventory's first) is not on the Ambient account; raised before
-        anything is written.
+    :raises StationNotInInventory: If `station` is a MAC the station
+        inventory does not list; raised before any Ambient call.
+    :raises StationNotFoundError: If no Ambient account lists the station;
+        raised before anything is written.
     :raises BackupError: If a repair cannot take its repair backup; the
         archive is not saved then.
     :raises ReadbackFailed: If a repair's read-back of the saved archive
         fails a check or cannot be read; the log names the repair backup.
     """
     with writer_lock(saves=not dry_run):
-        device = get_station_device(resolve_station(bucket_name))
+        device = get_station_device(resolve_station(bucket_name, station))
         mac = device.get("macAddress")
         name = device.get("info", {}).get("name", "Unnamed Device")
         logger.info(f"Selected device: {name} ({mac})")
@@ -250,10 +260,16 @@ if __name__ == "__main__":
             "columns. Can be used with --dry-run."
         ),
     )
+    parser.add_argument(
+        "--station",
+        metavar="MAC",
+        help="Station to work on; must be in the station inventory "
+        "(default: the default station)",
+    )
     args = parser.parse_args()
 
     try:
-        main(args.bucket, args.dry_run, args.pages, args.repair_archive)
+        main(args.bucket, args.dry_run, args.pages, args.repair_archive, args.station)
     except ArchiveLockHeld as e:
         logger.error(f"{e}; catchup did nothing.")
         sys.exit(1)
