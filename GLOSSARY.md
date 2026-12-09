@@ -196,7 +196,8 @@ _Avoid_: archive writer (the command), storage layer, saver.
 
 A command that saves the archive or a catalog (the Event Catalog or the
 energy catalog), of which at most one runs on a host at a time. The refresh
-run, catchup, `diagnostics fill-gap`, `diagnostics energy-catalog --save`,
+run, catchup, `diagnostics fill-gap`, `diagnostics fill-history`,
+`diagnostics energy-catalog --save`,
 `diagnostics event-catalog --save`, `repair_rain --write` and
 `stations add` are archive writers; each takes the per-host archive-writer lock
 (`lookout.utils.archive_lock`) before it does any work, and an archive
