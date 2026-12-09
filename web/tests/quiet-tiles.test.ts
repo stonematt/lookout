@@ -92,7 +92,11 @@ describe.each(SCENARIOS)("the %s golden's Overview", (scenario) => {
       }
       // Nor does any link on the Overview, the feature's included (#543): its
       // content names it, and nothing replaces or repeats that content.
-      const links = [...panel("overview").querySelectorAll<HTMLAnchorElement>("a")];
+      // The footer's icon links (#766) are the exception: an icon has no
+      // content to name it, so its aria-label is its only name.
+      const links = [
+        ...panel("overview").querySelectorAll<HTMLAnchorElement>("a:not(.ov-sources-view)"),
+      ];
       expect(links.length).toBeGreaterThan(5);
       for (const link of links) expect(link.hasAttribute("aria-label"), link.href).toBe(false);
       expect(panel("overview").querySelector("a [aria-label]")).toBeNull();

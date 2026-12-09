@@ -186,6 +186,33 @@ describe("the Overview's sources footer (prototype decision 22, #604)", () => {
     );
   });
 
+  it("carries Debug and Status icon links on the version line (#766)", () => {
+    renderOverview(panel, raining);
+    const version = panel.querySelector<HTMLElement>(".ov-sources-version")!;
+    const links = [...version.querySelectorAll<HTMLAnchorElement>("a")];
+
+    expect(links.map((a) => a.getAttribute("aria-label"))).toEqual([
+      "Debug page",
+      "Status document",
+    ]);
+    expect(links.map((a) => a.getAttribute("title"))).toEqual(["Debug page", "Status document"]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/debug.html", "/status"]);
+    for (const a of links) expect(a.querySelector("svg")).not.toBeNull();
+    expect(words(version)).toBe(releaseLine());
+  });
+
+  it("opens each view for the station the page names (#766)", () => {
+    history.replaceState(null, "", "/?station=AA%3ABB");
+    try {
+      renderOverview(panel, raining);
+      const hrefs = all(".ov-sources-version a").map((a) => a.getAttribute("href"));
+
+      expect(hrefs).toEqual(["/debug.html?station=AA%3ABB", "/status?station=AA%3ABB"]);
+    } finally {
+      history.replaceState(null, "", "/");
+    }
+  });
+
   it("repeats no archive or reading time: the header says it once", () => {
     renderOverview(panel, raining);
     const footer = words(panel.querySelector("footer.ov-sources"))!;

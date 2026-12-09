@@ -17,10 +17,14 @@
  * The footer ends with the release version line (#536): `releaseLine()` as
  * `p.ov-sources-version`, after the disclosure.
  *
+ * Two quiet icon links sit on that line (#766): the debug page and the status
+ * document, each carrying the page's `?station=`.
+ *
  * Offers `sourcesFooter`.
  */
 import "./sources.css";
 
+import { readUrl } from "../load.js";
 import { releaseLine } from "../release.js";
 import type { DashboardSnapshot } from "../snapshot.js";
 import { fold, kickerText, type TileSection } from "../tiles.js";
@@ -71,6 +75,52 @@ function list(className: string, rows: readonly HTMLElement[]): HTMLDListElement
   return dl;
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** A view's icon: a stroke-only inline SVG from path data, no external file. */
+function icon(paths: readonly string[]): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  for (const d of paths) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+/** One icon link, named by its `aria-label` and `title`. */
+function viewLink(name: string, href: string, svg: SVGSVGElement): HTMLAnchorElement {
+  const a = document.createElement("a");
+  a.className = "ov-sources-view";
+  a.href = href;
+  a.setAttribute("aria-label", name);
+  a.title = name;
+  a.append(svg);
+  return a;
+}
+
+/**
+ * The Debug and Status links, each for the station the page's URL names.
+ *
+ * @param search - The page's `location.search`.
+ * @returns The two links, Debug first.
+ */
+function viewLinks(search: string): HTMLAnchorElement[] {
+  const query = readUrl("/current", search).slice("/current".length);
+  const bug = icon([
+    "M5 6a3 4 0 0 1 6 0v3a3 4 0 0 1-6 0z",
+    "M2 8h3M11 8h3M3 4l2 2M13 4l-2 2M3 13l2-2M13 13l-2-2",
+  ]);
+  const pulse = icon(["M1 8h3l2-5 3 10 2-5h4"]);
+  return [
+    viewLink("Debug page", `/debug.html${query}`, bug),
+    viewLink("Status document", readUrl("/status", search), pulse),
+  ];
+}
+
 /**
  * The sources footer: a short line for each section drawn, or, for a
  * section not drawn because the snapshot holds nothing for it, why; then the
@@ -111,7 +161,7 @@ export function sourcesFooter(
   }
   const version = document.createElement("p");
   version.className = "ov-sources-version";
-  version.textContent = releaseLine();
+  version.append(releaseLine(), ...viewLinks(location.search));
   footer.append(version);
   return footer;
 }
