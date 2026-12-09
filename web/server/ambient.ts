@@ -25,6 +25,14 @@ export interface AmbientAccount {
 /** The name the one account from `AMBIENT_API_KEY` goes by in output. */
 export const DEFAULT_ACCOUNT_NAME = "default";
 
+/**
+ * An account name is a short label: it reaches logs, responses and the status
+ * document, so a key (64 characters) must never pass for one. The Python
+ * parser (`lookout/secrets_loader.py`) uses the same pattern.
+ */
+const ACCOUNT_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/;
+const NAME_RULE = "1-32 letters, digits, _ . or -, starting with a letter or digit";
+
 /** What Ambient needs to answer. */
 export interface AmbientConfig {
   /** Tried in order; the first that lists the station is used. */
@@ -67,12 +75,14 @@ export class AmbientAccountsError extends Error {
  * The accounts `AMBIENT_ACCOUNTS` lists, `<name>:<key>,<name>:<key>`, in order.
  *
  * An entry is named in errors by its position only: an entry written the
- * wrong way round (`<key>:`) or all key (no `:`) must never be echoed.
+ * wrong way round (`<key>:`) or all key (no `:`) must never be echoed. A name
+ * must be a short label (`ACCOUNT_NAME_PATTERN`), so `<key>:<name>` is refused
+ * too. The rules and messages match the Python parser's.
  *
  * @param text - The variable's value.
  * @returns The accounts, in the order given.
- * @throws AmbientAccountsError for an empty entry, a missing name or key, or a
- *   repeated name.
+ * @throws AmbientAccountsError for an empty entry, a missing name or key, a
+ *   name that is not a short label, or a repeated name.
  */
 export function parseAmbientAccounts(text: string): AmbientAccount[] {
   const accounts: AmbientAccount[] = [];
@@ -85,6 +95,9 @@ export function parseAmbientAccounts(text: string): AmbientAccount[] {
     const apiKey = raw.slice(colon + 1).trim();
     if (!name) throw new AmbientAccountsError(`${entry} has no name`);
     if (!apiKey) throw new AmbientAccountsError(`${entry} has no key`);
+    if (!ACCOUNT_NAME_PATTERN.test(name)) {
+      throw new AmbientAccountsError(`${entry} has a name that is not ${NAME_RULE}`);
+    }
     const first = accounts.findIndex((account) => account.name === name);
     if (first >= 0) {
       throw new AmbientAccountsError(`${entry} repeats the name of entry ${first + 1}`);
@@ -95,8 +108,8 @@ export function parseAmbientAccounts(text: string): AmbientAccount[] {
 }
 
 /**
- * The accounts the environment names: `AMBIENT_ACCOUNTS` when set, else
- * `AMBIENT_API_KEY` as the one account, named `default`.
+ * The accounts the environment names: `AMBIENT_ACCOUNTS` when set and not
+ * blank, else `AMBIENT_API_KEY` as the one account, named `default`.
  *
  * @param accountsText - `AMBIENT_ACCOUNTS`, or undefined.
  * @param apiKey - `AMBIENT_API_KEY`, or undefined.

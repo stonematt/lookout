@@ -253,17 +253,29 @@ def test_an_accounts_repr_never_shows_its_key(no_secrets, monkeypatch):
     assert KEY_A not in repr(account) and KEY_A not in str(account)
 
 
+# A real Ambient key: 64 hex characters, too long to pass for an account name.
+REAL_KEY = "0123456789abcdef" * 4
+
+
 @pytest.mark.parametrize(
     "value, named",
     [
-        (f"matt:{KEY_A},matt:{KEY_B}", "entry 2 (matt) repeats the name of entry 1"),
-        (f"matt:{KEY_A},:{KEY_B}", "entry 2 has an empty name"),
-        (f"matt:{KEY_A},kurt", "entry 2 (kurt) has no API key"),
-        (f"matt:{KEY_A},kurt:", "entry 2 (kurt) has no API key"),
-        (f"matt:{KEY_A},", "entry 2 has an empty name"),
+        (f"matt:{KEY_A},matt:{KEY_B}", "entry 2 repeats the name of entry 1"),
+        (f"matt:{KEY_A},:{KEY_B}", "entry 2 has no name"),
+        (f"matt:{KEY_A},kurt", "entry 2 is not <name>:<key>"),
+        (f"matt:{KEY_A},kurt:", "entry 2 has no key"),
+        (f"matt:{KEY_A},", "entry 2 is empty"),
+        (f"matt:{KEY_A},,kurt:{KEY_B}", "entry 2 is empty"),
+        # Key-shaped entries: the key must never reach the message.
+        (f"matt:{KEY_A},{KEY_B}", "entry 2 is not <name>:<key>"),
+        (f"matt:{KEY_A},{KEY_B}:", "entry 2 has no key"),
+        (f"matt:{KEY_A},{REAL_KEY}:matt2", "entry 2 has a name that is not"),
+        (f"{REAL_KEY}:{KEY_A}", "entry 1 has a name that is not"),
+        (f"matt:{KEY_A},kurt bird:{KEY_B}", "entry 2 has a name that is not"),
+        (f"matt:{KEY_A},-kurt:{KEY_B}", "entry 2 has a name that is not"),
     ],
 )
-def test_a_malformed_env_entry_is_named_never_its_key(
+def test_a_malformed_env_entry_is_named_by_position_never_its_key(
     no_secrets, monkeypatch, value, named
 ):
     monkeypatch.setenv("AMBIENT_ACCOUNTS", value)
@@ -271,7 +283,35 @@ def test_a_malformed_env_entry_is_named_never_its_key(
         secrets_loader.get_ambient_accounts()
     message = str(exc.value)
     assert f"AMBIENT_ACCOUNTS {named}" in message
-    assert KEY_A not in message and KEY_B not in message
+    for secret in (KEY_A, KEY_B, REAL_KEY):
+        assert secret not in message
+
+
+@pytest.mark.parametrize("value", ["", "   ", " \t "])
+def test_a_blank_env_var_is_unset_and_falls_back_to_the_api_key(
+    no_secrets, monkeypatch, value
+):
+    monkeypatch.setenv("AMBIENT_ACCOUNTS", value)
+    monkeypatch.setenv("AMBIENT_API_KEY", "single-key")
+    assert _accounts() == [("default", "single-key")]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["matt", "sisutl", "kestrel", "a", "K2.west_1-b", "x" * 32],
+)
+def test_a_short_label_is_an_account_name(no_secrets, monkeypatch, name):
+    monkeypatch.setenv("AMBIENT_ACCOUNTS", f"{name}:{KEY_A}")
+    assert _accounts() == [(name, KEY_A)]
+
+
+@pytest.mark.parametrize("name", ["x" * 33, "_matt", ".matt", "matt!", "mätt"])
+def test_a_name_that_is_not_a_short_label_is_refused(no_secrets, monkeypatch, name):
+    monkeypatch.setenv("AMBIENT_ACCOUNTS", f"{name}:{KEY_A}")
+    with pytest.raises(secrets_loader.AccountsConfigError) as exc:
+        secrets_loader.get_ambient_accounts()
+    assert "AMBIENT_ACCOUNTS entry 1 has a name that is not" in str(exc.value)
+    assert name not in str(exc.value)
 
 
 @pytest.mark.parametrize(
@@ -280,21 +320,26 @@ def test_a_malformed_env_entry_is_named_never_its_key(
         (
             f'name = "matt"\napi_key = "{KEY_A}"\n'
             f'[[ambient_accounts]]\nname = "matt"\napi_key = "{KEY_B}"\n',
-            "entry 2 (matt) repeats the name of entry 1",
+            "entry 2 repeats the name of entry 1",
         ),
         (
             f'name = "matt"\napi_key = "{KEY_A}"\n'
             f'[[ambient_accounts]]\nname = ""\napi_key = "{KEY_B}"\n',
-            "entry 2 has an empty name",
+            "entry 2 has no name",
         ),
         (
             f'name = "matt"\napi_key = "{KEY_A}"\n'
             '[[ambient_accounts]]\nname = "kurt"\n',
-            "entry 2 (kurt) has no API key",
+            "entry 2 has no key",
+        ),
+        (
+            f'name = "matt"\napi_key = "{KEY_A}"\n'
+            f'[[ambient_accounts]]\nname = "{REAL_KEY}"\napi_key = "matt2"\n',
+            "entry 2 has a name that is not",
         ),
     ],
 )
-def test_a_malformed_file_entry_is_named_never_its_key(
+def test_a_malformed_file_entry_is_named_by_position_never_its_key(
     no_secrets, monkeypatch, tables, named
 ):
     path = _write_file(no_secrets / "secrets.toml", "[[ambient_accounts]]\n" + tables)
@@ -303,7 +348,8 @@ def test_a_malformed_file_entry_is_named_never_its_key(
         secrets_loader.get_ambient_accounts()
     message = str(exc.value)
     assert named in message and "ambient_accounts" in message
-    assert KEY_A not in message and KEY_B not in message
+    for secret in (KEY_A, KEY_B, REAL_KEY):
+        assert secret not in message
 
 
 def test_accounts_that_are_not_tables_are_a_configuration_error(

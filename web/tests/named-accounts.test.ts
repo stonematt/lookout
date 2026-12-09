@@ -18,7 +18,9 @@ const MATT_KEY = "matt-key-0123456789abcdef";
 const KURT_KEY = "kurt-key-fedcba9876543210";
 const SINGLE_KEY = "single-key-5555aaaa";
 const APP_KEY = "app-key-77778888";
-const KEYS = [MATT_KEY, KURT_KEY, SINGLE_KEY, APP_KEY];
+/** A real Ambient key: 64 hex characters, too long to pass for an account name. */
+const REAL_KEY = "0123456789abcdef".repeat(4);
+const KEYS = [MATT_KEY, KURT_KEY, SINGLE_KEY, APP_KEY, REAL_KEY];
 
 const ENV = {
   STORJ_ACCESS_KEY_ID: "test-access",
@@ -239,12 +241,26 @@ describe("/current with named accounts", () => {
   });
 
   it.each([
-    ["an entry with no name", `matt:${MATT_KEY},:${KURT_KEY}`, "entry 2"],
+    ["an entry with no name", `matt:${MATT_KEY},:${KURT_KEY}`, "entry 2 has no name"],
     ["an entry with no key", `matt:${MATT_KEY},kurt:`, "entry 2 has no key"],
     ["an entry written key first", `matt:${MATT_KEY},${KURT_KEY}:`, "entry 2 has no key"],
-    ["an entry that is a bare key", `matt:${MATT_KEY},${KURT_KEY}`, "entry 2"],
-    ["an empty entry", `matt:${MATT_KEY},,kurt:${KURT_KEY}`, "entry 2"],
+    ["an entry that is a bare key", `matt:${MATT_KEY},${KURT_KEY}`, "entry 2 is not <name>:<key>"],
+    ["an empty entry", `matt:${MATT_KEY},,kurt:${KURT_KEY}`, "entry 2 is empty"],
+    ["a trailing comma", `matt:${MATT_KEY},`, "entry 2 is empty"],
     ["a repeated name", `matt:${MATT_KEY},matt:${KURT_KEY}`, "entry 2 repeats the name of entry 1"],
+    [
+      "a key in the name's place",
+      `matt:${MATT_KEY},${REAL_KEY}:kurt`,
+      "entry 2 has a name that is not",
+    ],
+    ["a first entry reversed", `${REAL_KEY}:${MATT_KEY}`, "entry 1 has a name that is not"],
+    [
+      "a name with a space",
+      `matt:${MATT_KEY},kurt bird:${KURT_KEY}`,
+      "entry 2 has a name that is not",
+    ],
+    ["a name of 33 characters", `${"x".repeat(33)}:${MATT_KEY}`, "entry 1 has a name that is not"],
+    ["a name starting with punctuation", `-matt:${MATT_KEY}`, "entry 1 has a name that is not"],
   ])("answers 500 for %s, naming the entry and no key", async (_label, value, entry) => {
     vi.stubEnv("AMBIENT_ACCOUNTS", value);
     vi.stubEnv("AMBIENT_API_KEY", SINGLE_KEY);
@@ -258,6 +274,34 @@ describe("/current with named accounts", () => {
     expect(logText).toContain(entry);
     expect(asked).toEqual([]);
   });
+
+  it.each(["matt", "sisutl", "kestrel", "K2.west_1-b", "x".repeat(32)])(
+    "takes %s as an account name",
+    async (name) => {
+      vi.stubEnv("AMBIENT_ACCOUNTS", `${name}:${KURT_KEY}`);
+      answers = { [KURT_KEY]: [device(MAC, 222)] };
+
+      const { response, body } = await current();
+
+      expect(response.status).toBe(200);
+      expect(body.last_data).toEqual({ dateutc: 222 });
+    },
+  );
+
+  it.each(["", "   ", " \t "])(
+    "treats AMBIENT_ACCOUNTS of %j as unset and falls back to AMBIENT_API_KEY",
+    async (value) => {
+      vi.stubEnv("AMBIENT_ACCOUNTS", value);
+      vi.stubEnv("AMBIENT_API_KEY", SINGLE_KEY);
+      answers = { [SINGLE_KEY]: [device(MAC, 333)] };
+
+      const { response, body } = await current();
+
+      expect(response.status).toBe(200);
+      expect(body.last_data).toEqual({ dateutc: 333 });
+      expect(asked).toEqual([SINGLE_KEY]);
+    },
+  );
 
   it("leaves the routes that never call Ambient alone when AMBIENT_ACCOUNTS is malformed", async () => {
     vi.stubEnv("AMBIENT_ACCOUNTS", KURT_KEY);
