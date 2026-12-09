@@ -30,4 +30,4 @@ jobs:
 
       # No secrets are configured: the suite must pass without them.
       - name: Run tests
-        run: python -m pytest tests/ -q -p no:cacheprovider
+        run: python -m pytest tests/ -q -p no:cacheprovider -n auto

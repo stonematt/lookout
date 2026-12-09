@@ -2,12 +2,15 @@
 
 Lookout is a weather station dashboard, live at https://lookout.stonecover.com. A VPS cron on `itri` (the refresh run, every 5 minutes) catches each archive on Storj up from the Ambient Weather API, updates the catalogs, and publishes a dashboard snapshot, for every station in the station inventory (ADR-0006). A Vite + TypeScript site in `web/`, on Vercel, reads only the snapshot (ADR-0003). Python owns every decision; the site draws what the snapshot says.
 
+**Working an issue:** make the first call an Explore dispatch that maps the code the issue touches, and send suite runs, failure triage and CI waits to a subagent; keep the decisions and the diff in the main thread.
+
 ## Setup and checks
 
 ```bash
 uv venv --python 3.12 .venv                     # same Python as itri and CI
 uv pip install -r requirements.txt -r requirements-dev.txt
-.venv/bin/python -m pytest tests/ -q -p no:cacheprovider   # the CI Python gate
+.venv/bin/python -m pytest tests/ -q -p no:cacheprovider -n auto   # the CI Python gate
+.venv/bin/python -m pytest -q -p no:cacheprovider -n auto tests/test_stations_cli.py tests/test_archive_merge.py tests/test_catchup.py tests/test_refresh.py tests/test_cron_run.py tests/test_diagnostics_cli.py tests/test_fixture_real.py tests/test_ambient_client_safety.py   # the fast loop for fetch changes
 cd web && npm ci && npm run format:check && npm run lint && npm run build && npm test  # the CI web gate
 cd web && npm run dev                                     # site on golden fixtures, no secrets
 ```
