@@ -197,6 +197,7 @@ with no values.
 | `STORJ_ENDPOINT_URL`      | both       | that credential's S3 gateway endpoint                        |
 | `STORJ_BUCKET`            | both       | `lookout`                                                    |
 | `AMBIENT_API_KEY`         | `/current` | Vercel's own Ambient key, or the VPS key                     |
+| `AMBIENT_ACCOUNTS`        | `/current` | optional named accounts, in place of `AMBIENT_API_KEY`       |
 | `AMBIENT_APPLICATION_KEY` | `/current` | the existing application key                                 |
 | `AMBIENT_ENDPOINT`        | `/current` | optional, default `https://rt.ambientweather.net/v1`         |
 
@@ -204,6 +205,34 @@ with no values.
 `STATION_MAC` (#272): the station index names the stations and the default
 one, so a station added to the station inventory is served after its first
 refresh run, with no Vercel change.
+
+### Named Ambient accounts
+
+When the stations sit on more than one Ambient account, set
+`AMBIENT_ACCOUNTS` instead of `AMBIENT_API_KEY`:
+
+```
+AMBIENT_ACCOUNTS=matt:<api key>,kurt:<api key>
+```
+
+Each entry is a short name, a colon, and that account's API key; entries are
+separated by commas. `AMBIENT_APPLICATION_KEY` stays one key, shared by every
+account. When `AMBIENT_ACCOUNTS` is set it replaces `AMBIENT_API_KEY`; when it
+is unset, `AMBIENT_API_KEY` is the one account, named `default`. `/current`
+needs one of the two, and answers 500 naming both when neither is set.
+
+For each `/current` read, the function asks each account's `/devices` in list
+order and uses the first device whose MAC matches; later accounts are not
+asked. An account whose call fails is skipped and logged by name while
+another lists the station. If no account lists the station, the live reading
+is empty, as it is with one account; if an account failed on the way, the
+read counts as failed (cached for 15 seconds) and the log names each failed
+account. Every log line and response names an account, never its key.
+
+A malformed `AMBIENT_ACCOUNTS` (an empty entry, an entry with no `:`, no
+name or no key, or a repeated name) makes `/current` answer 500 naming the
+entry by position, and by name once it has one; it never echoes a key. The
+other read functions do not read it.
 
 ## Deploy checklist (owner)
 
