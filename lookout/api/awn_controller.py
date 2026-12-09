@@ -684,6 +684,8 @@ def _fetch_and_validate_page(
 ):
     """
     Fetch one page and decide whether it progresses the timeline.
+
+    :param strict: Raise on a failed request instead of reading it as empty.
     Returns: (new_data_df, progressed_bool)
     """
     new_data, ok = fetch_device_data(device, cursor_dt, limit, strict=strict)
@@ -704,6 +706,8 @@ def _first_page_catchup_to_now(
     """
     If we hit the 'future' guard before getting any interim data,
     pull one page ending at 'now' so we at least land on the latest snapshot.
+
+    :param strict: Raise on a failed request instead of returning empty.
     """
     end_ms = int(_utc_now().timestamp() * 1000)
     logger.info(
@@ -963,6 +967,8 @@ def fetch_device_data(device, last_date, limit, label="Fetched data", strict=Fal
 
     A failed request reads as an empty page, unless `strict`: then it raises,
     so a caller building history never takes a failure for a gap.
+
+    :param strict: Raise on a failed request instead of reading it as empty.
     """
     try:
         new_data = get_device_history_from_date(device, last_date, limit, strict=strict)
