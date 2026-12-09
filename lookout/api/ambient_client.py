@@ -27,6 +27,10 @@ Functions:
 - get_device_by_mac(mac)
 - get_device_history(mac, limit, end_date, strict): one page, as a frame
 - get_device_history_raw(mac, limit, end_date, strict): one page, raw
+- forget_station_accounts(): forget which account each MAC was found on
+
+Types: `AccountDevice` (a device and its account's name), `DeviceScan` (the
+all-devices result: `.locate(mac)`, `.macs()`, `.failed`).
 
 Every request waits a second first (Ambient's 1 request per second per API
 key), so this module is the one throttled path to Ambient; the wait is one
@@ -379,7 +383,8 @@ def locate_station(mac: str) -> AccountDevice:
             if str(device.get("macAddress", "")).upper() == wanted:
                 _remember(wanted, account)
                 return AccountDevice(account.name, device)
-            listed.append(str(device.get("macAddress")))
+            if str(device.get("macAddress")) not in listed:
+                listed.append(str(device.get("macAddress")))
     raise StationNotFoundError(_not_found(wanted, listed, failed))
 
 
@@ -398,8 +403,8 @@ def _account_for(mac: str) -> AmbientAccount:
     known = _station_accounts.get(mac.strip().upper())
     if known in accounts:
         return known
-    name = locate_station(mac).account
-    return next(a for a in accounts if a.name == name)
+    locate_station(mac)  # remembers the account it finds
+    return _station_accounts[mac.strip().upper()]
 
 
 def find_station(devices: List[Dict], mac: str) -> Dict:

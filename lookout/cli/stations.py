@@ -226,12 +226,18 @@ def cmd_add(args: argparse.Namespace) -> int:
     scan = account_devices()
     try:
         found = scan.locate(args.mac)
-    except StationNotFoundError as e:
-        if len(scan.accounts) > 1 or scan.failed:
-            raise Refused(str(e).removeprefix("Station ")) from None
+    except StationNotFoundError:
+        wanted = args.mac.strip().upper()
+        listed = ", ".join(scan.macs())
+        if len(scan.accounts) == 1 and not scan.failed:
+            raise Refused(
+                f"{wanted} is not on the Ambient account (it lists: {listed})"
+            ) from None
         raise Refused(
-            f"{args.mac.strip().upper()} is not on the Ambient account "
-            f"(it lists: {', '.join(scan.macs())})"
+            " ".join(
+                [f"{wanted} is not on any Ambient account (they list: {listed})."]
+                + failures(scan)
+            )
         ) from None
     for line in failures(scan):
         emit(line)

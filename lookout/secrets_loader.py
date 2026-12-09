@@ -31,7 +31,9 @@ archives is not a setting: it is the station inventory on Storj (ADR-0006).
 Functions:
 - get_secret(name): Return the value of one secret, or raise MissingSecretError.
 - get_setting(name, default): Return one setting, or the default when unset.
-- get_ambient_accounts(): The named Ambient accounts, in the order to try them.
+- get_ambient_accounts(): The named Ambient accounts, in the order to try them,
+  as `AmbientAccount`s (name and key; the key kept out of `repr`), or raise
+  `AccountsConfigError`.
 
 Example:
     from lookout.secrets_loader import get_secret
