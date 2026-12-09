@@ -89,6 +89,14 @@ def pull_archive_to_local(bucket_name: str, mac_address: str = None) -> str:
 
 
 def main() -> None:
+    """
+    Pull one station's archive from Storj to local storage.
+
+    Reads `--bucket` and `--station` (the default station without it) from
+    the command line, and exits 1 when the pull fails.
+
+    :return: None.
+    """
     parser = argparse.ArgumentParser(
         description="Pull weather archive from S3 to local storage"
     )
