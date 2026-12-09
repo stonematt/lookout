@@ -102,3 +102,31 @@ def test_status_documents_match_the_golden_files(scenario):
         "error": None,
         "built_at_ms": snapshot.built_at_ms,
     }
+
+
+class TestReason:
+    """A failure may carry a reason in words (#749); with none, no key."""
+
+    def status(self, reason=None) -> RunStatus:
+        return RunStatus(
+            station_mac="AA:BB:CC:DD:EE:FF",
+            code=FIXED_CODE,
+            started_at_ms=1,
+            ended_at_ms=2,
+            outcome="failed",
+            error="StationNotFoundError",
+            reason=reason,
+        )
+
+    def test_a_reason_is_written_beside_the_error(self):
+        reason = "Station AA:BB:CC:DD:EE:FF is not listed by any Ambient account"
+
+        document = self.status(reason).document()
+
+        assert (document["error"], document["reason"]) == (
+            "StationNotFoundError",
+            reason,
+        )
+
+    def test_with_no_reason_the_document_has_no_reason_key(self):
+        assert "reason" not in self.status().document()

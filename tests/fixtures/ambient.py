@@ -26,6 +26,10 @@ request for a MAC its account does not list is refused with 401
 `device-not-on-account`. A key in `failing` is refused with 401
 `apiKey-invalid` on every request, as Ambient answers a revoked key.
 
+`on_two_accounts(monkeypatch, replay, matt, kurt)` sets two named accounts,
+`matt` and `kurt` (keys `MATT_KEY` and `KURT_KEY`), and splits the replay's
+devices between them by MAC.
+
 `to_ambient_records(df)` and `devices_body(last_data)` turn archive rows (real
 or from `build_archive`) into those bodies, e.g. to serve a live span that
 runs ahead of a synthetic archive with a matching `lastData`.
@@ -34,9 +38,10 @@ runs ahead of a synthetic archive with a matching `lastData`.
 import copy
 import json
 from pathlib import Path
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
+import pytest
 
 from tests.fixtures.archive import FAKE_MAC, STATION_TZ
 
@@ -48,6 +53,11 @@ AMBIENT_DIR = Path(__file__).parent / "ambient"
 # `ambient/contract.json`; `tests/test_ambient_contract.py` holds the fake to it.
 PAGE_WINDOW_MS = (24 * 60 + 5) * 60 * 1000
 EARLIEST_END_MS = 1483228800000  # 2017-01-01T00:00:00Z
+
+
+# Two named accounts' fake API keys (#747): no test output may show them.
+MATT_KEY = "fake-api-key-of-account-matt"
+KURT_KEY = "fake-api-key-of-account-kurt"
 
 
 # Columns the archive carries that Ambient's history endpoint does not send.
@@ -220,3 +230,25 @@ class AmbientReplay:
                 r for r in records if end - PAGE_WINDOW_MS <= r["dateutc"] <= end
             ]
         return FakeResponse(records[: int(params.get("limit", 288))])
+
+
+def on_two_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+    replay: "AmbientReplay",
+    matt: Sequence[str],
+    kurt: Sequence[str],
+) -> None:
+    """
+    Name two Ambient accounts, `matt` then `kurt`, and split the devices.
+
+    :param monkeypatch: Sets `AMBIENT_ACCOUNTS` for the test.
+    :param replay: The fake Ambient; each MAC must be in its `devices`.
+    :param matt: The MACs `matt`'s `/devices` lists, in order.
+    :param kurt: The MACs `kurt`'s `/devices` lists, in order.
+    """
+    monkeypatch.setenv("AMBIENT_ACCOUNTS", f"matt:{MATT_KEY},kurt:{KURT_KEY}")
+    by_mac = {d["macAddress"]: d for d in replay.devices}
+    replay.accounts = {
+        MATT_KEY: [by_mac[mac] for mac in matt],
+        KURT_KEY: [by_mac[mac] for mac in kurt],
+    }
