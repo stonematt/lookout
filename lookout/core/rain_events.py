@@ -10,16 +10,15 @@ Key concepts:
 - Events are stored in Storj for persistence and incremental updates
 - Power outages during events are handled gracefully (data continuity maintained)
 
-Known limitations:
-- Multi-day events with extended data gaps (>1h) may experience mid-event eventrainin
-  resets due to Ambient Weather station behavior (power cycles, time thresholds)
-- Approximately 2.2% of events (4 of 185 in Salem OR dataset) show this pattern
-- Affected events undercount rainfall by 8-49% (total ~2.5" across catalog)
-- Visualization shows dramatic drops where resets occur (appears invalid but is correct
-  event boundary - rain never hit eventrainin=0)
-- Resets correlate with data gaps: station reboots after power/network outages
-- Future fix would sum reset amounts into total_rainfall, but adds complexity for
-  minimal impact (2.5% overall error)
+Mid-event resets:
+- When eventrainin drops to a lower non-zero value (the console reset its event,
+  usually inside a data gap after an outage), the current event ends at the
+  reading before the drop and a new event starts at the drop reading
+- The first part's total is the last eventrainin it read; rain that fell inside
+  the gap is not estimated, and its quality comes from the gap at its end
+- A part ended by such a drop is kept whatever its length or total, because the
+  second part restarts lower and the rain would otherwise be lost; the minimum
+  duration and rainfall apply to events ending at 0 and at the archive end
 
 Usage:
     catalog = RainEventCatalog("98:CD:AC:22:0D:E5")
@@ -77,6 +76,30 @@ def is_event_ongoing(event: Dict) -> bool:
     return isinstance(flags, dict) and _flag_set(flags.get("ongoing"))
 
 
+def _complete_event(df: pd.DataFrame, current_event: Dict) -> Dict:
+    """
+    Build a completed event from an open event, ending at its last reading.
+
+    :param df: The sorted archive frame the event's data point indexes refer to.
+    :param current_event: The open event: start_time and data_points.
+    :return: The event dict, ongoing False.
+    """
+    last_row = df.iloc[current_event["data_points"][-1]]
+    return {
+        "event_id": str(uuid.uuid4()),
+        "start_time": current_event["start_time"],
+        "end_time": last_row["timestamp"],
+        "total_rainfall": last_row.get("eventrainin", 0),
+        "duration_minutes": (
+            last_row["timestamp"] - current_event["start_time"]
+        ).total_seconds()
+        / 60,
+        "data_point_count": len(current_event["data_points"]),
+        "ongoing": False,
+        "created_at": datetime.now(timezone.utc),
+    }
+
+
 def detect_rain_events(
     archive_df: pd.DataFrame,
     min_event_duration_min: int = 15,
@@ -88,9 +111,11 @@ def detect_rain_events(
 
     Algorithm:
     1. Find where eventrainin > 0 (event active)
-    2. Find where eventrainin decreases (event reset)
+    2. End the event where eventrainin reaches 0, or drops to a lower non-zero
+       value (a console reset); the latter starts a new event at that reading
     3. Group continuous periods into events
-    4. Filter by minimum duration and rainfall
+    4. Filter by minimum duration and rainfall, except events ended by a
+       non-zero drop, which are kept
 
     :param archive_df: DataFrame with weather data including eventrainin
     :param min_event_duration_min: Minimum event duration in minutes
@@ -104,7 +129,6 @@ def detect_rain_events(
 
     df = archive_df.copy().sort_values("dateutc").reset_index()
     df["timestamp"] = pd.to_datetime(df["dateutc"], unit="ms", utc=True)
-    df["eventrainin_diff"] = df["eventrainin"].diff()
 
     events = []
     current_event = None
@@ -114,13 +138,29 @@ def detect_rain_events(
     for idx, row in df.iterrows():
         eventrainin = row.get("eventrainin", 0) or 0  # Handle None values
         timestamp = row["timestamp"]
-        eventrainin_diff = row.get("eventrainin_diff", 0) or 0
+
+        # Counter fell to a lower non-zero value: the console reset its event
+        # (usually inside a gap in the record). End the current event at its
+        # last reading and start a new one at this reading.
+        if (
+            eventrainin > 0
+            and current_event is not None
+            and eventrainin < current_event["last_eventrainin"] - 0.001
+        ):
+            event = _complete_event(df, current_event)
+            events.append(event)
+            logger.debug(
+                f"Event split on non-zero drop: {event['duration_minutes']:.1f}min, "
+                f"{event['total_rainfall']:.3f}in"
+            )
+            current_event = None
 
         # Event start: eventrainin becomes > 0 for first time
         if eventrainin > 0 and current_event is None:
             current_event = {
                 "start_time": timestamp,
                 "start_eventrainin": eventrainin,
+                "last_eventrainin": eventrainin,
                 "data_points": [idx],
             }
             logger.debug(f"Event started at {timestamp}")
@@ -128,34 +168,11 @@ def detect_rain_events(
         # Event continuation: eventrainin still > 0
         elif eventrainin > 0 and current_event is not None:
             current_event["data_points"].append(idx)
+            current_event["last_eventrainin"] = eventrainin
 
-        # Event end: eventrainin resets (decreases significantly)
-        elif current_event is not None and (
-            eventrainin == 0 or eventrainin_diff < -0.001
-        ):
-
-            # Get the last positive reading before reset
-            if current_event["data_points"]:
-                last_idx = current_event["data_points"][-1]
-                last_row = df.iloc[last_idx]
-            else:
-                last_idx = idx
-                last_row = row
-
-            # Complete the event
-            event = {
-                "event_id": str(uuid.uuid4()),
-                "start_time": current_event["start_time"],
-                "end_time": last_row["timestamp"],
-                "total_rainfall": last_row.get("eventrainin", 0),
-                "duration_minutes": (
-                    last_row["timestamp"] - current_event["start_time"]
-                ).total_seconds()
-                / 60,
-                "data_point_count": len(current_event["data_points"]),
-                "ongoing": False,
-                "created_at": datetime.now(timezone.utc),
-            }
+        # Event end: eventrainin resets to 0
+        elif current_event is not None and eventrainin == 0:
+            event = _complete_event(df, current_event)
 
             # Apply filters
             if (
@@ -397,7 +414,7 @@ class RainEventCatalog:
 
         If last cataloged event is ongoing (eventrainin > 0), re-detects from that
         event's start to update it with new data. Only creates new event when
-        eventrainin resets to 0.
+        eventrainin resets to 0 or drops to a lower non-zero value.
 
         :param archive_df: Complete weather archive DataFrame
         :param existing_catalog: Existing catalog DataFrame (will load if None)
@@ -447,14 +464,20 @@ class RainEventCatalog:
             # Remove ongoing event from catalog (will be replaced with updated version)
             existing_catalog = existing_catalog.iloc[:-1].copy()
         else:
-            # Normal case: detect new events after last completed event
+            # Normal case: detect new events after last completed event.
+            # Strictly after its end: when it ended on a non-zero drop, the
+            # end reading is above 0 and would open a phantom event.
             redetect_from = last_event["end_time"]
             logger.info(
                 f"Last event completed at {redetect_from}, detecting new events"
             )
 
         # Get data for detection (>= to include ongoing event data)
-        detection_data = archive_copy[archive_copy["timestamp"] >= redetect_from].copy()
+        if is_ongoing:
+            mask = archive_copy["timestamp"] >= redetect_from
+        else:
+            mask = archive_copy["timestamp"] > redetect_from
+        detection_data = archive_copy[mask].copy()
 
         if detection_data.empty:
             logger.debug("No new data to process")

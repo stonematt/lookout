@@ -19,6 +19,7 @@ from lookout.storage import storj
 from tests.fixtures.archive import (
     FAKE_MAC,
     SCENARIO,
+    Gap,
     RainSpell,
     build_archive,
     scenario_archive,
@@ -147,6 +148,101 @@ class TestDetectRainEvents:
         df = build_archive("2026-01-04T00:00:00Z", "2026-01-05T00:00:00Z")
 
         assert detect_rain_events(df) == []
+
+
+def _console_reset_archive(
+    readings: list, gap: tuple = None, end: str = "2026-01-04T06:00:00Z"
+) -> pd.DataFrame:
+    """
+    A dry archive from 00:00Z whose `eventrainin` is set by hand.
+
+    :param readings: (time, eventrainin) pairs, set on the rows at those times.
+    :param gap: Optional (start, end) of rows missing from the record.
+    :param end: Exclusive end of the archive.
+    :return: The archive, newest first.
+    """
+    gaps = (Gap(*gap),) if gap else ()
+    df = build_archive("2026-01-04T00:00:00Z", end, gaps=gaps)
+    df["eventrainin"] = 0.0
+    for at, value in readings:
+        df.loc[df["dateutc"] == _ms(at), "eventrainin"] = value
+    return df
+
+
+def _ramp(start_hhmm: str, stop_hhmm: str, value: float) -> list:
+    """Five-minute readings of one value from start to stop, inclusive."""
+    times = pd.date_range(
+        f"2026-01-04T{start_hhmm}:00Z", f"2026-01-04T{stop_hhmm}:00Z", freq="5min"
+    )
+    return [(t.isoformat(), value) for t in times]
+
+
+class TestNonZeroDrop:
+    """eventrainin falling to a lower non-zero value splits the event (#770)."""
+
+    def _split_archive(self, gap: bool = True) -> pd.DataFrame:
+        readings = _ramp("01:00", "02:00", 1.17) + _ramp("03:00", "03:30", 0.39)
+        if not gap:
+            readings = _ramp("01:00", "02:00", 1.17) + _ramp("02:05", "02:35", 0.39)
+        return _console_reset_archive(
+            readings,
+            gap=("2026-01-04T02:05:00Z", "2026-01-04T03:00:00Z") if gap else None,
+        )
+
+    def test_a_drop_across_a_gap_gives_two_events(self):
+        events = detect_rain_events(self._split_archive())
+
+        assert [round(float(e["total_rainfall"]), 2) for e in events] == [1.17, 0.39]
+        assert events[0]["end_time"] == pd.Timestamp("2026-01-04T02:00:00Z")
+        assert events[1]["start_time"] == pd.Timestamp("2026-01-04T03:00:00Z")
+        assert not any(e["ongoing"] for e in events)
+
+    def test_a_drop_on_consecutive_readings_also_splits(self):
+        events = detect_rain_events(self._split_archive(gap=False))
+
+        assert [round(float(e["total_rainfall"]), 2) for e in events] == [1.17, 0.39]
+        assert events[1]["start_time"] == pd.Timestamp("2026-01-04T02:05:00Z")
+
+    def test_a_one_reading_first_part_is_kept(self):
+        df = _console_reset_archive(
+            [("2026-01-04T01:00:00Z", 0.02)] + _ramp("02:00", "02:30", 0.01),
+            gap=("2026-01-04T01:05:00Z", "2026-01-04T02:00:00Z"),
+        )
+
+        events = detect_rain_events(df)
+
+        assert [round(float(e["total_rainfall"]), 2) for e in events] == [0.02, 0.01]
+        assert events[0]["duration_minutes"] == 0
+
+    def test_an_event_ending_at_zero_under_the_minimums_is_still_dropped(self):
+        df = _console_reset_archive([("2026-01-04T01:00:00Z", 0.005)])
+
+        assert detect_rain_events(df) == []
+
+    def test_incremental_update_matches_a_full_rebuild(self, catalog):
+        full = _console_reset_archive(
+            _ramp("01:00", "02:00", 1.17) + _ramp("03:00", "03:30", 0.39),
+            gap=("2026-01-04T02:05:00Z", "2026-01-04T03:00:00Z"),
+        )
+        rebuilt = catalog.detect_and_catalog_events(full, auto_save=False)
+        # The catalog as the refresh before the drop left it: the first part.
+        stored = rebuilt.sort_values("start_time").iloc[:1].copy()
+        assert stored.iloc[0]["total_rainfall"] == 1.17
+
+        updated = catalog.update_catalog_with_new_data(full, stored)
+
+        def shape(frame):
+            frame = frame.sort_values("start_time")
+            return list(
+                zip(
+                    frame["start_time"],
+                    frame["end_time"],
+                    frame["total_rainfall"].round(2),
+                )
+            )
+
+        assert shape(updated) == shape(rebuilt)
+        assert len(updated) == 2
 
 
 class TestDetectAndCatalogEvents:
