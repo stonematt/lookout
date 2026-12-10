@@ -28,7 +28,7 @@ class FakeResponse:
 def captured_get(monkeypatch):
     calls = []
 
-    def fake_get(url, params=None):
+    def fake_get(url, params=None, **_):
         calls.append((url, params))
         return FakeResponse([{"macAddress": "AA:BB"}])
 
@@ -95,9 +95,7 @@ def test_dev_mode_comes_from_the_dev_mode_setting(monkeypatch, value, dev):
     assert awn.is_dev_mode() is dev
 
 
-def test_dev_mode_is_off_with_no_setting(
-    monkeypatch, no_secrets
-):
+def test_dev_mode_is_off_with_no_setting(monkeypatch, no_secrets):
     monkeypatch.delenv("DEV_MODE", raising=False)
 
     assert awn.is_dev_mode() is False

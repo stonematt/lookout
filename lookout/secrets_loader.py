@@ -15,6 +15,20 @@ and Healthchecks names are top-level keys, and the three Storj names map to
 keys in the `[lookout_storage_options]` table. `secrets.example.toml` at the
 repo root lists every name with no values.
 
+The named Ambient accounts are the one list-shaped secret, read by
+`get_ambient_accounts()`: the `AMBIENT_ACCOUNTS` env var
+(`<name>:<key>,<name>:<key>`), which replaces the file's list whole, else the
+file's `[[ambient_accounts]]` tables (each `name` and `api_key`), else one
+account named `default` holding `AMBIENT_API_KEY`; a blank `AMBIENT_ACCOUNTS`
+counts as unset. List order is the order the accounts are tried. An account
+name is a short label (`ACCOUNT_NAME_PATTERN`: 1-32 letters, digits, `_`, `.`
+or `-`, starting with a letter or digit), so a key can never pass for one. An
+empty entry, an entry without a name or key, a name that is not a short label,
+or a repeated name is an `AccountsConfigError` naming the entry by position
+only, never its name or key. The site's parser (`web/server/ambient.ts`) keeps
+the same rules and wording.
+`AMBIENT_APPLICATION_KEY` stays one key, shared by every account.
+
 Non-secret settings (`SETTING_NAMES`: `DEV_MODE`) come from the same sources
 in the same order, through `get_setting(name, default)`. Which stations Lookout
 archives is not a setting: it is the station inventory on Storj (ADR-0006).
@@ -22,6 +36,9 @@ archives is not a setting: it is the station inventory on Storj (ADR-0006).
 Functions:
 - get_secret(name): Return the value of one secret, or raise MissingSecretError.
 - get_setting(name, default): Return one setting, or the default when unset.
+- get_ambient_accounts(): The named Ambient accounts, in the order to try them,
+  as `AmbientAccount`s (name and key; the key kept out of `repr`), or raise
+  `AccountsConfigError`.
 
 Example:
     from lookout.secrets_loader import get_secret
@@ -29,10 +46,12 @@ Example:
 """
 
 import os
+import re
 import stat
 import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from lookout.utils.log_util import app_logger
 
@@ -67,12 +86,42 @@ SETTING_PATHS: Dict[str, Tuple[str, ...]] = {
 
 SETTING_NAMES: Tuple[str, ...] = tuple(SETTING_PATHS)
 
+# The named Ambient accounts: an env var `<name>:<key>,...`, or an array of
+# tables in the file. Not in SECRET_NAMES: it is optional and list-shaped.
+ACCOUNTS_ENV = "AMBIENT_ACCOUNTS"
+ACCOUNTS_TABLE = "ambient_accounts"
+DEFAULT_ACCOUNT = "default"
+# An account name is a short label: it is printed in logs, `stations` output
+# and the status document, so a key must never pass for one (an Ambient key is
+# 64 characters). The site's parser uses the same pattern.
+ACCOUNT_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
+NAME_RULE = "1-32 letters, digits, _ . or -, starting with a letter or digit"
+
 
 class MissingSecretError(KeyError):
     """Raised when no source holds the requested secret."""
 
     def __str__(self) -> str:
         return str(self.args[0]) if self.args else ""
+
+
+class AccountsConfigError(ValueError):
+    """The named Ambient accounts are malformed; the message never holds a key."""
+
+
+@dataclass(frozen=True)
+class AmbientAccount:
+    """
+    One Ambient account: a name for output, and the API key it is read with.
+
+    The key is left out of `repr`, so printing an account never shows it.
+
+    :param name: The account's name, unique among the accounts.
+    :param api_key: Its Ambient API key.
+    """
+
+    name: str
+    api_key: str = field(repr=False)
 
 
 def _lookup(source: Any, path: Tuple[str, ...]) -> Optional[str]:
@@ -162,3 +211,119 @@ def get_setting(name: str, default: Optional[str] = None) -> Optional[str]:
 
     value = _resolve(name, SETTING_PATHS[name])
     return default if value is None else value
+
+
+def _entry_label(source: str, number: int) -> str:
+    """
+    Name one account entry for an error, by its position only.
+
+    An entry written key first, or all key, would otherwise echo the key, so
+    neither its name nor its key is ever part of the label.
+
+    :param source: Where the list came from (the env var or the file).
+    :param number: The entry's position, from 1.
+    :return: E.g. "AMBIENT_ACCOUNTS entry 2".
+    """
+    return f"{source} entry {number}"
+
+
+def _check_accounts(
+    source: str, entries: List[Tuple[str, str]]
+) -> List[AmbientAccount]:
+    """
+    Turn `(name, key)` pairs into accounts, refusing a malformed entry.
+
+    :param source: Where the list came from, for the error.
+    :param entries: The pairs in list order, names and keys stripped.
+    :return: The accounts, in the same order.
+    :raises AccountsConfigError: If a name is empty, repeated or not a short
+        label, or a key is missing; the message names the entry by position,
+        never its name or key.
+    """
+    accounts: List[AmbientAccount] = []
+    seen: Dict[str, int] = {}
+    for number, (name, key) in enumerate(entries, start=1):
+        label = _entry_label(source, number)
+        if not name:
+            raise AccountsConfigError(f"{label} has no name")
+        if not key:
+            raise AccountsConfigError(f"{label} has no key")
+        if not ACCOUNT_NAME_PATTERN.fullmatch(name):
+            raise AccountsConfigError(f"{label} has a name that is not {NAME_RULE}")
+        if name in seen:
+            raise AccountsConfigError(f"{label} repeats the name of entry {seen[name]}")
+        seen[name] = number
+        accounts.append(AmbientAccount(name, key))
+    return accounts
+
+
+def _env_accounts(value: str) -> List[AmbientAccount]:
+    """
+    Parse the `AMBIENT_ACCOUNTS` env var, `<name>:<key>,<name>:<key>`.
+
+    :param value: The env var's value, not blank.
+    :return: The accounts, in the order given.
+    :raises AccountsConfigError: If an entry is empty, has no `:`, or is
+        malformed; the message names the entry by position only.
+    """
+    entries = []
+    for number, entry in enumerate(value.split(","), start=1):
+        label = _entry_label(ACCOUNTS_ENV, number)
+        if not entry.strip():
+            raise AccountsConfigError(f"{label} is empty")
+        if ":" not in entry:
+            raise AccountsConfigError(f"{label} is not <name>:<key>")
+        name, _, key = entry.partition(":")
+        entries.append((name.strip(), key.strip()))
+    return _check_accounts(ACCOUNTS_ENV, entries)
+
+
+def _file_accounts(tables: Any) -> List[AmbientAccount]:
+    """
+    Read the file's `[[ambient_accounts]]` tables.
+
+    :param tables: The parsed `ambient_accounts` value.
+    :return: The accounts, in file order.
+    :raises AccountsConfigError: If it is not a list of tables, or an entry
+        is malformed.
+    """
+    source = f"{ACCOUNTS_TABLE} in {SECRETS_FILE}"
+    if not isinstance(tables, list):
+        raise AccountsConfigError(
+            f"{ACCOUNTS_TABLE} in {SECRETS_FILE} must be [[{ACCOUNTS_TABLE}]] "
+            "tables, each with name and api_key"
+        )
+    entries = []
+    for number, table in enumerate(tables, start=1):
+        if not isinstance(table, dict):
+            raise AccountsConfigError(
+                f"{_entry_label(source, number)} is not a table with name "
+                "and api_key"
+            )
+        name = str(table.get("name") or "").strip()
+        key = str(table.get("api_key") or "").strip()
+        entries.append((name, key))
+    return _check_accounts(source, entries)
+
+
+def get_ambient_accounts() -> List[AmbientAccount]:
+    """
+    The named Ambient accounts, in the order a station's device is looked for.
+
+    The `AMBIENT_ACCOUNTS` env var replaces the file's `[[ambient_accounts]]`
+    list whole; a blank one counts as unset. With neither set, the one
+    account is `default`, holding `AMBIENT_API_KEY`, so a single-key setup
+    needs no change.
+
+    :return: At least one account.
+    :raises AccountsConfigError: If the list is malformed.
+    :raises MissingSecretError: If no list is set and `AMBIENT_API_KEY` is
+        not set either.
+    """
+    value = os.environ.get(ACCOUNTS_ENV, "")
+    if value.strip():
+        return _env_accounts(value)
+    tables = _read_file(SECRETS_FILE).get(ACCOUNTS_TABLE)
+    if tables:
+        return _file_accounts(tables)
+    return [AmbientAccount(DEFAULT_ACCOUNT, get_secret("AMBIENT_API_KEY"))]

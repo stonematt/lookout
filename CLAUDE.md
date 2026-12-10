@@ -2,17 +2,20 @@
 
 Lookout is a weather station dashboard, live at https://lookout.stonecover.com. A VPS cron on `itri` (the refresh run, every 5 minutes) catches each archive on Storj up from the Ambient Weather API, updates the catalogs, and publishes a dashboard snapshot, for every station in the station inventory (ADR-0006). A Vite + TypeScript site in `web/`, on Vercel, reads only the snapshot (ADR-0003). Python owns every decision; the site draws what the snapshot says.
 
+**Working an issue:** make the first call an Explore dispatch that maps the code the issue touches, and send suite runs, failure triage and CI waits to a subagent; keep the decisions and the diff in the main thread.
+
 ## Setup and checks
 
 ```bash
 uv venv --python 3.12 .venv                     # same Python as itri and CI
 uv pip install -r requirements.txt -r requirements-dev.txt
-.venv/bin/python -m pytest tests/ -q -p no:cacheprovider   # the CI Python gate
+.venv/bin/python -m pytest tests/ -q -p no:cacheprovider -n auto   # the CI Python gate
+.venv/bin/python -m pytest -q -p no:cacheprovider -n auto tests/test_stations_cli.py tests/test_archive_merge.py tests/test_catchup.py tests/test_refresh.py tests/test_cron_run.py tests/test_diagnostics_cli.py tests/test_fixture_real.py tests/test_ambient_client_safety.py   # the fast loop for fetch changes
 cd web && npm ci && npm run format:check && npm run lint && npm run build && npm test  # the CI web gate
 cd web && npm run dev                                     # site on golden fixtures, no secrets
 ```
 
-CI runs both gates on PRs into `dev`, `goal/**` and `main`. `npm run format` fixes web formatting. Tests go through the public entry points, with Storj and Ambient faked at the boundary (`CONTRIBUTING.md` names the one exception). Python format and lint are local: `.venv/bin/black` and `.venv/bin/flake8 --max-line-length 88` on the `.py` files you change. Older files still fail both, so a file you create or edit passes and the rest stay as they are. Tests need no secrets: `tests/conftest.py` points the secrets loader at a missing file. Web scripts live in `web/package.json`; the dev server's `?fixture=`, `?age=` and `?theme=` switches, the API routes and the CSP check are in `web/README.md`.
+CI runs both gates on PRs into `dev`, `goal/**` and `main`. `npm run format` fixes web formatting. Tests go through the public entry points, with Storj and Ambient faked at the boundary (`CONTRIBUTING.md` names the one exception). Python format and lint are local: `.venv/bin/black` and `.venv/bin/flake8 --max-line-length 88` on the `.py` files you change. Older files still fail both, so a file you create or edit passes and the rest stay as they are. After each Python edit a hook (`.claude/hooks/lint_changed_lines.py`) reports flake8 and pydoclint problems on the lines you changed; hooks run on the project `.venv` through `.claude/hooks/venv-python.sh`, never the system Python. Tests need no secrets: `tests/conftest.py` points the secrets loader at a missing file. Web scripts live in `web/package.json`; the dev server's `?fixture=`, `?age=` and `?theme=` switches, the API routes and the CSP check are in `web/README.md`.
 
 ## Layout
 
@@ -21,7 +24,7 @@ CI runs both gates on PRs into `dev`, `goal/**` and `main`. `npm run format` fix
 - `lookout/storage/archive_readback.py` - the raw read-back and checks of a saved archive (`replace` reads back after every repair)
 - `lookout/core/` - archive merge, rain and energy catalogs, rain and solar analysis
 - `lookout/snapshot/` - `build_snapshot` (pure), the snapshot dataclass and JSON contract, the publish
-- `lookout/cli/` - `refresh.py` (the cron's run), `catchup.py`, `diagnostics.py` and `repair_rain.py` (both take `--station <MAC>`, the default station without it; a MAC not in the inventory exits 1), `stations.py` (`stations scan`, `stations add <MAC>`)
+- `lookout/cli/` - `refresh.py` (the cron's run), `catchup.py`, `diagnostics.py`, `repair_rain.py` and `pull_archive.py` (all but `refresh.py` take `--station <MAC>`, the default station without it; a MAC not in the inventory exits 1), `stations.py` (`stations scan`, `stations add <MAC>`)
 - `lookout/api/`, `lookout/utils/`, `lookout/config.py`, `lookout/secrets_loader.py`
 - `web/src/` the site; `web/api/` thin Vercel functions; `web/server/` their logic, free of Vercel and env
 
@@ -31,7 +34,7 @@ Storj keys: the station inventory `station_inventory.json` (one per bucket, back
 
 Each of these cost a fix run to learn. The ADR or test named holds the full reason.
 
-- **Live writes.** Catchup, refresh, `fill-gap`, `repair_rain --write`, `stations add` and the catalog `--save` commands write the live archive. Run them only on `itri` or a checkout holding real secrets. One archive writer at a time is enforced by the archive-writer lock (`lookout/utils/archive_lock.py`, #244): each writer takes it at its entry point, a second writer exits 1 naming the lock file, and a refresh run that finds it held skips. A new writer takes it too, at its entry point, and saves through the archive store (see Archive saves). Worktrees and tests stay on fixtures and moto; `tests/conftest.py` points `LOOKOUT_LOCK_FILE` under `tmp_path`.
+- **Live writes.** Catchup, refresh, `fill-gap`, `fill-history` (its `--dry-run` takes the lock too), `repair_rain --write`, `stations add` and the catalog `--save` commands write the live archive. Run them only on `itri` or a checkout holding real secrets. One archive writer at a time is enforced by the archive-writer lock (`lookout/utils/archive_lock.py`, #244): each writer takes it at its entry point, a second writer exits 1 naming the lock file, and a refresh run that finds it held skips. A new writer takes it too, at its entry point, and saves through the archive store (see Archive saves). Worktrees and tests stay on fixtures and moto; `tests/conftest.py` points `LOOKOUT_LOCK_FILE` under `tmp_path`.
 - **Storage reads.** A read ends found, missing or failed (ADR-0004). Read through `read_object`, `read_df_from_s3` or `read_json_from_s3`. A failed read raises `StorageReadError` and aborts the run; only a found-nothing read means missing.
 - **Archive saves.** The archive store (`lookout/storage/archive_store.py`) is the only route to save the archive: `open(bucket, mac)` then `merge(fetched)` or `replace(df, reason, ...)`, or `create` for a first build. It refuses to save unless the process holds the archive-writer lock, takes the backup before it saves, and merges through `lookout/core/archive_merge.py`. A save that would drop or blank a stored reading raises `ArchiveLossError`; only `replace` lifts that check, with a repair backup and a read-back. A new writer takes the lock at its entry point and goes through the store; it never calls `save_archive` or the backup functions in `lookout/storage/storj.py`. `tests/test_archive_store.py` holds the rules.
 - **Raw archive.** Rain carryover corrections apply on read (`apply_corrections` after loading) and are never written back (#95).

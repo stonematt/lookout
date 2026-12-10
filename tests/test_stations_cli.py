@@ -11,11 +11,12 @@ live Storj or the live Ambient API.
 import json
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import pandas as pd
 import pytest
 
+import lookout.api.awn_controller as awn
 from lookout.api import ambient_client
 from lookout.cli import stations
 from lookout.storage import station_inventory, storj
@@ -35,6 +36,23 @@ ARCHIVE_KEY = f"{FAKE_MAC}.parquet"
 NEW_ARCHIVE_KEY = f"{NEW_MAC}.parquet"
 INVENTORY_KEY = station_inventory.INVENTORY_KEY
 BACKUP_PREFIX = station_inventory.BACKUP_PREFIX
+
+# Every API key a test here configures; none may reach stdout, stderr or a log.
+DEFAULT_KEY = "test-ambient-api-key"
+APP_KEY = "test-ambient-application-key"
+MATT_KEY = "fake-key-for-account-matt"
+KURT_KEY = "fake-key-for-account-kurt"
+NO_KEY_IN = (DEFAULT_KEY, APP_KEY, MATT_KEY, KURT_KEY)
+
+
+def assert_no_key(text: str) -> None:
+    """
+    Check that no configured API key appears in some output.
+
+    :param text: Captured stdout, stderr or log text.
+    """
+    for key in NO_KEY_IN:
+        assert key not in text
 
 
 @dataclass
@@ -133,9 +151,25 @@ def account(fake_s3, ambient_replay, frozen_today) -> Callable[..., Account]:
     return seed
 
 
+@pytest.fixture(autouse=True)
+def no_key_in_logs(caplog, stub_secrets) -> Iterator[None]:
+    """
+    Capture every log line at DEBUG; after the test, check none holds a key.
+    """
+    assert stub_secrets["AMBIENT_API_KEY"] == DEFAULT_KEY
+    assert stub_secrets["AMBIENT_APPLICATION_KEY"] == APP_KEY
+    caplog.set_level("DEBUG")
+    yield
+    # At teardown `caplog.text` holds only teardown lines; read the test's own.
+    records = caplog.get_records("setup") + caplog.get_records("call")
+    assert_no_key("\n".join(caplog.handler.format(r) for r in records))
+
+
 def run(argv: List[str], capsys: pytest.CaptureFixture) -> Tuple[int, str]:
     """
-    Run the CLI as the shell does.
+    Run the CLI as the shell does, checking that no key reached stdout or stderr.
+
+    `no_key_in_logs` checks the log lines.
 
     :param argv: Arguments after the program name; `--bucket` is added.
     :param capsys: pytest's capture.
@@ -143,7 +177,10 @@ def run(argv: List[str], capsys: pytest.CaptureFixture) -> Tuple[int, str]:
     """
     capsys.readouterr()
     status = stations.main([argv[0], "--bucket", BUCKET, *argv[1:]])
-    return status, capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert_no_key(captured.out)
+    assert_no_key(captured.err)
+    return status, captured.out
 
 
 def inventory_backups(account: Account) -> List[str]:
@@ -204,6 +241,18 @@ class TestScan:
         assert status == 1
         assert "scan failed" in out
         assert acct.keys() == keys
+
+    def test_a_failing_account_is_refused_without_printing_its_key(
+        self, account, capsys
+    ):
+        acct = account()
+        acct.replay.failing.add(DEFAULT_KEY)
+
+        status, out = run(["scan"], capsys)
+
+        assert status == 1
+        assert "401" in out
+        assert acct.replay.calls != []
 
     def test_an_account_with_no_devices_is_refused(self, account, capsys):
         acct = account()
@@ -309,18 +358,20 @@ class TestAddBuilds:
         raw = storj.read_df_from_s3(BUCKET, NEW_ARCHIVE_KEY, file_type="parquet")
         assert raw["dateutc"].is_monotonic_decreasing
 
-    def test_pages_back_from_now_until_ambient_has_nothing_older(self, account, capsys):
+    def test_finds_the_earliest_reading_then_fills_forward(self, account, capsys):
         acct = account()
 
         run(["add", NEW_MAC], capsys)
 
         calls = acct.history_calls()
-        # Three days of 5-minute readings: three full pages, then an empty one.
-        assert len(calls) == 4
+        # The newest reading first (no endDate), then one-reading probes for
+        # the earliest, never before the date Ambient rejects (#753).
         assert "endDate" not in calls[0]
-        newest_first = sorted(acct.history["dateutc"], reverse=True)
-        for page, call in enumerate(calls[1:], start=1):
-            assert call["endDate"] == newest_first[page * 288 - 1]
+        assert calls[0]["limit"] == 1
+        ends = [call["endDate"] for call in calls[1:]]
+        assert min(ends) >= awn.EARLIEST_END_DATE_MS
+        # About 40 probes; an empty one also asks up to 7 earlier day windows.
+        assert len(calls) < 150
 
     def test_crosses_a_gap_in_the_history(self, account, capsys):
         history = build_archive(
@@ -337,26 +388,23 @@ class TestAddBuilds:
         assert len(stored) == len(history)
         assert stored["dateutc"].min() == history["dateutc"].min()
 
-    def test_an_inclusive_end_date_still_ends_the_walk(
-        self, account, capsys, monkeypatch
-    ):
-        """Were Ambient's `endDate` inclusive, each page would repeat its end."""
-        acct = account()
-        replay = acct.replay
-
-        def inclusive(url: str, params: Optional[Dict] = None, **kw: object) -> object:
-            params = dict(params or {})
-            if url.endswith(NEW_MAC) and params.get("endDate") is not None:
-                params["endDate"] = int(params["endDate"]) + 1
-            return replay(url, params, **kw)
-
-        monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=inclusive))
+    def test_crosses_a_gap_of_more_than_a_week(self, account, capsys):
+        """A page holds 24 hours, so a 9-day gap is crossed by the forward seek."""
+        history = build_archive(
+            "2025-12-20",
+            "2026-01-14",
+            gaps=[
+                Gap("2025-12-22T06:00", "2025-12-23T12:00"),
+                Gap("2026-01-01", "2026-01-10"),
+            ],
+        )
+        account(history=history)
 
         status, _ = run(["add", NEW_MAC], capsys)
 
         assert status == 0
         stored = storj.load_archive(BUCKET, NEW_MAC)
-        assert stored["dateutc"].tolist() == sorted(acct.history["dateutc"].tolist())
+        assert stored["dateutc"].tolist() == sorted(history["dateutc"].tolist())
 
     def test_an_unreadable_history_page_fails_the_add(
         self, account, capsys, monkeypatch
@@ -401,7 +449,7 @@ class TestAddBuilds:
 
         assert status == 0
         gets = [i for i, (kind, _) in enumerate(timeline) if kind == "get"]
-        assert len(gets) == 5  # the device list, then four history pages
+        assert len(gets) > 5  # the device list, the search, the fill
         starts = [0] + [index + 1 for index in gets[:-1]]
         for start, index in zip(starts, gets):
             between = timeline[start:index]
@@ -432,6 +480,20 @@ class TestAddRefuses:
 
         assert status == 1
         assert f"{OFFLINE_MAC} is not on the Ambient account" in out
+        assert acct.keys() == keys
+
+    def test_a_failing_account_refuses_add_without_printing_its_key(
+        self, account, capsys
+    ):
+        acct = account()
+        acct.store_inventory([FAKE_MAC])
+        acct.replay.failing.add(DEFAULT_KEY)
+        keys = acct.keys()
+
+        status, out = run(["add", NEW_MAC], capsys)
+
+        assert status == 1
+        assert "401" in out
         assert acct.keys() == keys
 
     def test_a_mac_already_in_the_inventory_is_refused(self, account, capsys):
@@ -528,6 +590,33 @@ class TestFailedBackfill:
         assert NEW_ARCHIVE_KEY not in acct.keys()
         assert acct.inventory() == [FAKE_MAC]
 
+    def test_a_failed_fill_page_is_not_read_as_a_gap(
+        self, account, capsys, monkeypatch
+    ):
+        """A failure after the search, in the forward fill, still adds nothing."""
+        acct = account()
+        acct.store_inventory([FAKE_MAC])
+        replay = acct.replay
+        fill_pages = []
+
+        def failing(url: str, params: Optional[Dict] = None, **kw: object) -> object:
+            if url.endswith(NEW_MAC) and int((params or {}).get("limit", 0)) > 1:
+                fill_pages.append(params)
+                if len(fill_pages) == 2:
+                    response = FakeResponse({"error": "server error"})
+                    response.status_code = 500
+                    return response
+            return replay(url, params, **kw)
+
+        monkeypatch.setattr(ambient_client, "requests", SimpleNamespace(get=failing))
+
+        status, out = run(["add", NEW_MAC], capsys)
+
+        assert status == 1
+        assert "add failed" in out
+        assert NEW_ARCHIVE_KEY not in acct.keys()
+        assert acct.inventory() == [FAKE_MAC]
+
     def test_a_failed_inventory_write_is_recovered_by_adding_again(
         self, account, capsys, monkeypatch
     ):
@@ -607,3 +696,172 @@ class TestInventoryReader:
     def test_the_inventory_lives_at_its_documented_key(self):
         # Outside `snapshot/`, which holds what the site reads.
         assert INVENTORY_KEY == "station_inventory.json"
+
+
+# ---------- named Ambient accounts (#748) ----------
+
+
+@pytest.fixture
+def two_accounts(account, monkeypatch) -> Callable[..., Account]:
+    """
+    Two named accounts: `matt` lists the fixture station, `kurt` the second.
+
+    :return: `seed(matt=None, kurt=None)`; each is the MACs that account
+        lists (by default `[FAKE_MAC]` and `[NEW_MAC]`).
+    """
+    monkeypatch.setenv("AMBIENT_ACCOUNTS", f"matt:{MATT_KEY},kurt:{KURT_KEY}")
+
+    def seed(
+        matt: Optional[List[str]] = None, kurt: Optional[List[str]] = None
+    ) -> Account:
+        acct = account()
+        by_mac = {d["macAddress"]: d for d in acct.replay.devices}
+        acct.replay.accounts = {
+            MATT_KEY: [by_mac[m] for m in (matt or [FAKE_MAC])],
+            KURT_KEY: [by_mac[m] for m in (kurt or [NEW_MAC])],
+        }
+        return acct
+
+    return seed
+
+
+def keys_used(acct: Account, mac: str = NEW_MAC) -> set:
+    """
+    The API keys a station's history requests carried.
+
+    :param acct: The account after a run.
+    :param mac: The station.
+    :return: The distinct `apiKey` params.
+    """
+    return {params["apiKey"] for params in acct.history_calls(mac)}
+
+
+class TestNamedAccounts:
+    def test_scan_lists_both_accounts_devices_with_account_names(
+        self, two_accounts, capsys
+    ):
+        acct = two_accounts()
+        acct.store_inventory([FAKE_MAC])
+
+        status, out = run(["scan"], capsys)
+
+        assert status == 0
+        assert "Devices on the Ambient accounts (matt, kurt): 2" in out
+        lines = out.splitlines()
+        fixture = next(line for line in lines if FAKE_MAC in line)
+        second = next(line for line in lines if NEW_MAC in line)
+        assert " matt " in fixture and "in the inventory, #1" in fixture
+        assert " kurt " in second and "not in the inventory" in second
+
+    def test_scan_with_a_failing_account_lists_the_other_and_names_it(
+        self, two_accounts, capsys
+    ):
+        acct = two_accounts()
+        acct.store_inventory([FAKE_MAC, NEW_MAC])
+        acct.replay.failing.add(KURT_KEY)
+
+        status, out = run(["scan"], capsys)
+
+        assert status == 0
+        assert "Account kurt failed" in out and "401" in out
+        lines = out.splitlines()
+        assert " matt " in next(line for line in lines if FAKE_MAC in line)
+        second = next(line for line in lines if NEW_MAC in line)
+        assert "(not on a working account)" in second
+
+    def test_scan_with_every_account_failing_is_refused_naming_each(
+        self, two_accounts, capsys
+    ):
+        acct = two_accounts()
+        acct.replay.failing.update({MATT_KEY, KURT_KEY})
+
+        status, out = run(["scan"], capsys)
+
+        assert status == 1
+        assert "Refused: Ambient returned no devices" in out
+        assert "Account matt failed" in out and "Account kurt failed" in out
+
+    def test_add_takes_a_mac_on_the_second_account_with_its_key(
+        self, two_accounts, capsys
+    ):
+        acct = two_accounts()
+        acct.store_inventory([FAKE_MAC])
+
+        status, out = run(["add", NEW_MAC], capsys)
+
+        assert status == 0
+        assert f"Found {NEW_MAC} (Second Station) on Ambient account kurt." in out
+        assert "Built and saved the first archive" in out
+        stored = storj.load_archive(BUCKET, NEW_MAC)
+        assert stored["dateutc"].tolist() == sorted(acct.history["dateutc"].tolist())
+        assert acct.inventory() == [FAKE_MAC, NEW_MAC]
+        assert keys_used(acct) == {KURT_KEY}
+
+    def test_add_refuses_a_mac_no_account_lists_naming_the_listed_macs(
+        self, two_accounts, capsys
+    ):
+        acct = two_accounts()
+        acct.store_inventory([FAKE_MAC])
+        keys = acct.keys()
+
+        status, out = run(["add", OFFLINE_MAC], capsys)
+
+        assert status == 1
+        assert f"{OFFLINE_MAC} is not on any Ambient account" in out
+        assert FAKE_MAC in out and NEW_MAC in out
+        assert acct.keys() == keys
+
+    def test_a_mac_on_both_accounts_resolves_to_the_first_with_no_error(
+        self, two_accounts, capsys, caplog
+    ):
+        acct = two_accounts(matt=[FAKE_MAC, NEW_MAC], kurt=[NEW_MAC])
+        acct.store_inventory([FAKE_MAC])
+
+        status, out = run(["add", NEW_MAC], capsys)
+
+        assert status == 0
+        assert "on Ambient account matt." in out
+        assert keys_used(acct) == {MATT_KEY}
+        assert not [
+            r
+            for r in caplog.records
+            if r.name == ambient_client.__name__ and r.levelname == "ERROR"
+        ]
+
+    def test_scan_marks_a_mac_on_both_accounts_as_used_from_the_first(
+        self, two_accounts, capsys
+    ):
+        two_accounts(matt=[FAKE_MAC, NEW_MAC], kurt=[NEW_MAC])
+
+        status, out = run(["scan"], capsys)
+
+        assert status == 0
+        second = [line for line in out.splitlines() if NEW_MAC in line]
+        assert len(second) == 2
+        assert "not in the inventory" in second[0] and " matt " in second[0]
+        assert "also on account matt, which is used" in second[1]
+
+    def test_add_with_a_failing_account_still_takes_the_others_mac(
+        self, two_accounts, capsys
+    ):
+        acct = two_accounts()
+        acct.store_inventory([NEW_MAC])
+        acct.replay.failing.add(KURT_KEY)
+
+        status, out = run(["add", FAKE_MAC], capsys)
+
+        assert status == 0
+        assert "Account kurt failed" in out
+        assert "on Ambient account matt." in out
+        assert acct.inventory() == [NEW_MAC, FAKE_MAC]
+
+    def test_a_malformed_account_list_fails_the_command_naming_the_entry(
+        self, two_accounts, capsys, monkeypatch
+    ):
+        two_accounts()
+        monkeypatch.setenv("AMBIENT_ACCOUNTS", f"matt:{MATT_KEY},matt:{KURT_KEY}")
+
+        status, out = run(["scan"], capsys)
+
+        assert status == 1
+        assert "entry 2 repeats the name of entry 1" in out

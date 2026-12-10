@@ -21,7 +21,13 @@ from lookout.cli import repair_rain
 from lookout.storage import storj
 from lookout.utils.archive_lock import hold_archive_lock
 from lookout.utils.dateutc import from_local_date, normalize
-from tests.fixtures.ambient import devices_body, to_ambient_records
+from tests.fixtures.ambient import (
+    KURT_KEY,
+    MATT_KEY,
+    devices_body,
+    on_two_accounts,
+    to_ambient_records,
+)
 from tests.fixtures.archive import (
     FAKE_MAC,
     SCENARIO,
@@ -582,6 +588,29 @@ def test_station_repairs_the_named_station_only(seed, truth, capsys, caplog):
     repaired = storj.get_df_from_s3(BUCKET, second_key, file_type="parquet")
     assert_counters_equal(window_of(repaired), by_time(truth))
     pd.testing.assert_frame_equal(station.stored(), first_before)
+
+
+def test_station_repairs_a_station_on_the_second_account(
+    seed, truth, capsys, caplog, monkeypatch
+):
+    # Named accounts (#749): Salmon Run is on `kurt`, the second account.
+    station = seed(truth)
+    second_key = seed_second(station, truth)
+    on_two_accounts(monkeypatch, station.replay, [FAKE_MAC], [SECOND_MAC])
+
+    with caplog.at_level("INFO"):
+        status, out = run(["--write", "--station", SECOND_MAC], capsys)
+
+    assert status == 0
+    repaired = storj.get_df_from_s3(BUCKET, second_key, file_type="parquet")
+    assert_counters_equal(window_of(repaired), by_time(truth))
+    # The backup covers the window, so the device lists are all it asks.
+    assert [(path, params["apiKey"]) for path, params in station.replay.calls] == [
+        ("/devices", MATT_KEY),
+        ("/devices", KURT_KEY),
+    ]
+    for key in (MATT_KEY, KURT_KEY):
+        assert key not in out and key not in caplog.text
 
 
 @pytest.mark.parametrize("flags", [[], ["--write"]])

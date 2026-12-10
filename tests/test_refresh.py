@@ -38,7 +38,14 @@ from lookout.storage import storj
 from lookout.storage.station_inventory import INVENTORY_KEY
 from lookout.utils.archive_lock import LOCK_FILE_ENV, hold_archive_lock
 from lookout.utils.log_util import LOG_FORMAT
-from tests.fixtures.ambient import load_devices, to_ambient_records
+from tests.conftest import FAKE_SECRETS
+from tests.fixtures.ambient import (
+    KURT_KEY,
+    MATT_KEY,
+    load_devices,
+    on_two_accounts,
+    to_ambient_records,
+)
 from tests.fixtures.archive import (
     FAKE_MAC,
     SCENARIO,
@@ -1923,47 +1930,48 @@ def status_key(mac: str) -> str:
     return f"snapshot/{mac}.status.json"
 
 
+@pytest.fixture
+def two_stations(seed: Callable[..., CatchupStation]) -> Callable[..., CatchupStation]:
+    """
+    Both stations in the storm week, the account listing Salmon Run
+    first; neither has an Event Catalog stored, so each run detects and
+    seeds one and writes the completed events' curve files.
+
+    :return: `make(inventory=(FAKE_MAC, SECOND_MAC), second_archive=True)`.
+    """
+
+    def make(
+        inventory: tuple = (FAKE_MAC, SECOND_MAC), second_archive: bool = True
+    ) -> CatchupStation:
+        full = build_archive(
+            SCENARIO.start, STORM_REPORT_TO, rain=SCENARIO.rain, gaps=SCENARIO.gaps
+        )
+        archive = full[full["dateutc"] < ms("2026-01-09T00:00:00Z")]
+        (first,) = reporting(full)
+        station = seed(
+            archive=archive,
+            history=to_ambient_records(full),
+            devices=[second_device(first), first],
+            now=STORM_REPORT_TO,
+        )
+        records = station.replay.history
+        station.replay.histories = {
+            FAKE_MAC: records,
+            SECOND_MAC: copy.deepcopy(records),
+        }
+        if second_archive:
+            storj.save_df_to_s3(archive, BUCKET, SECOND_ARCHIVE_KEY)
+        seed_inventory(*inventory)
+        return station
+
+    return make
+
+
 class TestEveryStation:
     """
     One run refreshes every station in the station inventory, in its order:
     the fixture station and a second one, Salmon Run, on the same account.
     """
-
-    @pytest.fixture
-    def two_stations(self, seed) -> Callable[..., CatchupStation]:
-        """
-        Both stations in the storm week, the account listing Salmon Run
-        first; neither has an Event Catalog stored, so each run detects and
-        seeds one and writes the completed events' curve files.
-
-        :return: `make(inventory=(FAKE_MAC, SECOND_MAC), second_archive=True)`.
-        """
-
-        def make(
-            inventory: tuple = (FAKE_MAC, SECOND_MAC), second_archive: bool = True
-        ) -> CatchupStation:
-            full = build_archive(
-                SCENARIO.start, STORM_REPORT_TO, rain=SCENARIO.rain, gaps=SCENARIO.gaps
-            )
-            archive = full[full["dateutc"] < ms("2026-01-09T00:00:00Z")]
-            (first,) = reporting(full)
-            station = seed(
-                archive=archive,
-                history=to_ambient_records(full),
-                devices=[second_device(first), first],
-                now=STORM_REPORT_TO,
-            )
-            records = station.replay.history
-            station.replay.histories = {
-                FAKE_MAC: records,
-                SECOND_MAC: copy.deepcopy(records),
-            }
-            if second_archive:
-                storj.save_df_to_s3(archive, BUCKET, SECOND_ARCHIVE_KEY)
-            seed_inventory(*inventory)
-            return station
-
-        return make
 
     def run_main(self, station: CatchupStation) -> int:
         return refresh.main(["--bucket", BUCKET], clock=lambda: station.now)
@@ -2163,6 +2171,122 @@ class TestEveryStation:
 
 
 # ---------- the feature hold reads the last published snapshot (#533) ----------
+
+
+class TestNamedAccounts:
+    """
+    Stations on several named Ambient accounts (#747, #749): one `/devices`
+    call per account per run, each station refreshed through the account
+    that lists it, and a failed account or an unlisted station failing only
+    its own stations, with a reason naming the account and never a key.
+    """
+
+    KEYS = (MATT_KEY, KURT_KEY, FAKE_SECRETS["AMBIENT_API_KEY"])
+
+    def run_main(self, station: CatchupStation) -> int:
+        return refresh.main(["--bucket", BUCKET], clock=lambda: station.now)
+
+    def device_lists(self, station: CatchupStation) -> List[Optional[str]]:
+        """The API key of each `/devices` call the run made, in order."""
+        return [
+            params.get("apiKey")
+            for path, params in station.replay.calls
+            if path == "/devices"
+        ]
+
+    def assert_no_key(self, *texts: str) -> None:
+        for text in texts:
+            for key in self.KEYS:
+                assert key not in text
+
+    def test_one_run_refreshes_a_station_on_each_account(
+        self, two_stations, monkeypatch
+    ):
+        station = two_stations()
+        on_two_accounts(monkeypatch, station.replay, [FAKE_MAC], [SECOND_MAC])
+
+        assert self.run_main(station) == 0
+
+        assert self.device_lists(station) == [MATT_KEY, KURT_KEY]
+        for mac in (FAKE_MAC, SECOND_MAC):
+            assert dashboard_key(mac) in station.keys()
+            assert stored_json(station, status_key(mac))["outcome"] == "ok"
+        histories = {
+            (path, params["apiKey"])
+            for path, params in station.replay.calls
+            if path != "/devices"
+        }
+        assert histories == {
+            (f"/devices/{FAKE_MAC}", MATT_KEY),
+            (f"/devices/{SECOND_MAC}", KURT_KEY),
+        }
+
+    def test_a_failed_account_fails_only_its_stations_naming_it(
+        self, two_stations, monkeypatch, capsys, caplog
+    ):
+        station = two_stations()
+        on_two_accounts(monkeypatch, station.replay, [FAKE_MAC], [SECOND_MAC])
+        station.replay.failing = {KURT_KEY}
+
+        with caplog.at_level("INFO"):
+            assert self.run_main(station) == 1
+
+        assert dashboard_key(FAKE_MAC) in station.keys()
+        assert dashboard_key(SECOND_MAC) not in station.keys()
+        assert stored_json(station, status_key(FAKE_MAC))["outcome"] == "ok"
+        failed = stored_json(station, status_key(SECOND_MAC))
+        assert (failed["outcome"], failed["error"]) == (
+            "failed",
+            "StationNotFoundError",
+        )
+        assert SECOND_MAC in failed["reason"]
+        assert "account kurt" in failed["reason"]
+        assert "matt" not in failed["reason"]
+        assert STATION_INDEX_KEY in station.keys()
+        out = capsys.readouterr()
+        documents = [
+            json.dumps(stored_json(station, key))
+            for key in station.keys()
+            if key.startswith("snapshot/") and key.endswith(".json")
+        ]
+        self.assert_no_key(caplog.text, out.out, out.err, *documents)
+
+    def test_a_station_no_account_lists_fails_and_the_run_completes(
+        self, two_stations, monkeypatch, caplog
+    ):
+        station = two_stations()
+        on_two_accounts(monkeypatch, station.replay, [FAKE_MAC], [])
+
+        with caplog.at_level("INFO"):
+            assert self.run_main(station) == 1
+
+        assert dashboard_key(FAKE_MAC) in station.keys()
+        assert STATION_INDEX_KEY in station.keys()
+        failed = stored_json(station, status_key(SECOND_MAC))
+        assert failed["outcome"] == "failed"
+        assert failed["reason"] == (
+            f"Station {SECOND_MAC} is not listed by any Ambient account"
+        )
+        assert f"Station {SECOND_MAC} failed" in caplog.text
+        self.assert_no_key(caplog.text, json.dumps(failed))
+
+    def test_with_one_account_a_failed_key_fails_each_station_naming_it(
+        self, two_stations, caplog
+    ):
+        # No named accounts: the one `default` account, as on `itri` today.
+        station = two_stations()
+        station.replay.failing = {FAKE_SECRETS["AMBIENT_API_KEY"]}
+
+        with caplog.at_level("INFO"):
+            assert self.run_main(station) == 1
+
+        assert self.device_lists(station) == [FAKE_SECRETS["AMBIENT_API_KEY"]]
+        for mac in (FAKE_MAC, SECOND_MAC):
+            failed = stored_json(station, status_key(mac))
+            assert failed["outcome"] == "failed"
+            assert "account default" in failed["reason"]
+            self.assert_no_key(json.dumps(failed))
+        self.assert_no_key(caplog.text)
 
 
 class TestTheHoldReadsTheLastSnapshot:

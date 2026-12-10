@@ -8,10 +8,27 @@ archive in the three hours after the real slice ends (see
 
 `AmbientReplay` stands in for `requests.get` inside
 `lookout.api.ambient_client`. `/devices` returns the devices body;
-`/devices/{mac}` returns history records with `dateutc < endDate` (when
-given), newest first, at most `limit` of them: the first device's from
-`history`, any other's from `histories[mac]`. An unknown MAC returns `[]`.
+`/devices/{mac}` returns history records newest first, at most `limit` of
+them. With an `endDate` it returns only those in the 24 h 5 min up to it, both
+ends inclusive (`endDate - 24 h 5 min <= dateutc <= endDate`), as the real API
+does (probed 2026-12-08, #753): an `endDate` more than that past the last
+reading before a gap returns an empty page, whatever the `limit`. An `endDate`
+before 2017 returns a `FakeResponse` with `status_code` 404 and the
+`date-invalid` error. The first
+device's records come from `history`, any other's from `histories[mac]`.
+An unknown MAC returns `[]`.
 Every call is kept in `calls` as `(path, params)`.
+
+Named accounts (#747): the fake answers by API key. `accounts` maps an API
+key to that account's `/devices` body; a key not in it is served `devices`,
+so a test with no accounts set sees one account as before. A key's history
+request for a MAC its account does not list is refused with 401
+`device-not-on-account`. A key in `failing` is refused with 401
+`apiKey-invalid` on every request, as Ambient answers a revoked key.
+
+`on_two_accounts(monkeypatch, replay, matt, kurt)` sets two named accounts,
+`matt` and `kurt` (keys `MATT_KEY` and `KURT_KEY`), and splits the replay's
+devices between them by MAC.
 
 `to_ambient_records(df)` and `devices_body(last_data)` turn archive rows (real
 or from `build_archive`) into those bodies, e.g. to serve a live span that
@@ -21,13 +38,26 @@ runs ahead of a synthetic archive with a matching `lastData`.
 import copy
 import json
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
+import pytest
 
 from tests.fixtures.archive import FAKE_MAC, STATION_TZ
 
 AMBIENT_DIR = Path(__file__).parent / "ambient"
+
+# A history page holds the readings from 24 h 5 min before its `endDate` through
+# `endDate`, both ends inclusive, newest first, at most `limit`. An `endDate`
+# before 2017 is refused with 404 `date-invalid`. Recorded from the real API in
+# `ambient/contract.json`; `tests/test_ambient_contract.py` holds the fake to it.
+PAGE_WINDOW_MS = (24 * 60 + 5) * 60 * 1000
+EARLIEST_END_MS = 1483228800000  # 2017-01-01T00:00:00Z
+
+
+# Two named accounts' fake API keys (#747): no test output may show them.
+MATT_KEY = "fake-api-key-of-account-matt"
+KURT_KEY = "fake-api-key-of-account-kurt"
 
 
 # Columns the archive carries that Ambient's history endpoint does not send.
@@ -112,9 +142,9 @@ def load_history() -> List[Dict]:
 class FakeResponse:
     """The slice of `requests.Response` the Ambient client reads."""
 
-    def __init__(self, body: object) -> None:
+    def __init__(self, body: object, status_code: int = 200) -> None:
         self._body = body
-        self.status_code = 200
+        self.status_code = status_code
         self.text = json.dumps(body)
 
     def json(self) -> object:
@@ -145,7 +175,27 @@ class AmbientReplay:
         self.history = sorted(records, key=lambda r: r["dateutc"], reverse=True)
         # Other devices' history, by MAC, served as given (newest first).
         self.histories: Dict[str, List[Dict]] = {}
+        # Each named account's `/devices` body, by API key; keys refused.
+        self.accounts: Dict[str, List[Dict]] = {}
+        self.failing: Set[str] = set()
         self.calls: List[Tuple[str, Dict]] = []
+
+    def _refusal(self, path: str, params: Dict) -> Optional[FakeResponse]:
+        """
+        Refuse a request whose key fails, or whose account lacks the MAC.
+
+        :param path: The request path, from `/devices`.
+        :param params: Query params; `apiKey` picks the account.
+        :return: A 401 response, or None when the request may be answered.
+        """
+        key = params.get("apiKey")
+        if key in self.failing:
+            return FakeResponse({"error": "apiKey-invalid"}, status_code=401)
+        if path != "/devices" and key in self.accounts:
+            mac = path.removeprefix("/devices/")
+            if mac not in {d.get("macAddress") for d in self.accounts[key]}:
+                return FakeResponse({"error": "device-not-on-account"}, status_code=401)
+        return None
 
     def __call__(
         self, url: str, params: Optional[Dict] = None, **_: object
@@ -160,8 +210,11 @@ class AmbientReplay:
         params = dict(params or {})
         path = "/devices" + url.split("/devices", 1)[1] if "/devices" in url else url
         self.calls.append((path, params))
+        refused = self._refusal(path, params)
+        if refused is not None:
+            return refused
         if path == "/devices":
-            return FakeResponse(self.devices)
+            return FakeResponse(self.accounts.get(params.get("apiKey"), self.devices))
         mac = path.removeprefix("/devices/")
         if mac in self.histories:
             records = self.histories[mac]
@@ -171,5 +224,31 @@ class AmbientReplay:
             return FakeResponse([])
         if params.get("endDate") is not None:
             end = int(params["endDate"])
-            records = [r for r in records if r["dateutc"] < end]
+            if end < EARLIEST_END_MS:
+                return FakeResponse({"error": "date-invalid"}, status_code=404)
+            records = [
+                r for r in records if end - PAGE_WINDOW_MS <= r["dateutc"] <= end
+            ]
         return FakeResponse(records[: int(params.get("limit", 288))])
+
+
+def on_two_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+    replay: AmbientReplay,
+    matt: Sequence[str],
+    kurt: Sequence[str],
+) -> None:
+    """
+    Name two Ambient accounts, `matt` then `kurt`, and split the devices.
+
+    :param monkeypatch: Sets `AMBIENT_ACCOUNTS` for the test.
+    :param replay: The fake Ambient; each MAC must be in its `devices`.
+    :param matt: The MACs `matt`'s `/devices` lists, in order.
+    :param kurt: The MACs `kurt`'s `/devices` lists, in order.
+    """
+    monkeypatch.setenv("AMBIENT_ACCOUNTS", f"matt:{MATT_KEY},kurt:{KURT_KEY}")
+    by_mac = {d["macAddress"]: d for d in replay.devices}
+    replay.accounts = {
+        MATT_KEY: [by_mac[mac] for mac in matt],
+        KURT_KEY: [by_mac[mac] for mac in kurt],
+    }

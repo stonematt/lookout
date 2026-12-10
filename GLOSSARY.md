@@ -77,10 +77,11 @@ lists. It has its own `schema_version`, outside the snapshot's
 
 ### default station
 
-The first station in the station inventory, shown when no station is
-chosen: Lookout Post. A job that works on one station and is not told which
-works on the default station (`station_inventory.resolve_station`); there
-is no pinned MAC.
+The station used when none is chosen. For a job that works on one station
+and is not told which, it is the first station in the station inventory:
+Lookout Post (`station_inventory.resolve_station`); there is no pinned MAC.
+For a site, it is the first station that site shows. A site set to show
+only some of the station index has its own default station.
 
 ### station selector
 
@@ -139,9 +140,11 @@ success or failure; a run that cannot open the archive-writer lock file is a
 failed run and writes them too. It names the code version and checkout SHA
 the run started on, that station's outcome (`ok` or `failed`: one station's
 failure leaves the others' documents `ok`, while the run exits 1) and, on
-failure, the exception class; the site serves one at `/status`. A run
-skipped for a held lock writes none. It is not part of the snapshot, so
-`SCHEMA_VERSION` does not cover it (`lookout/snapshot/status.py`).
+failure, the exception class, with a `reason` when no working Ambient
+account lists the station (naming the account, never a key); the site
+serves one at `/status`. A run skipped for a held lock writes none. It is
+not part of the snapshot, so `SCHEMA_VERSION` does not cover it
+(`lookout/snapshot/status.py`).
 _Avoid_: heartbeat (that is the Healthchecks ping), run log.
 
 ### gap status
@@ -195,7 +198,8 @@ _Avoid_: archive writer (the command), storage layer, saver.
 
 A command that saves the archive or a catalog (the Event Catalog or the
 energy catalog), of which at most one runs on a host at a time. The refresh
-run, catchup, `diagnostics fill-gap`, `diagnostics energy-catalog --save`,
+run, catchup, `diagnostics fill-gap`, `diagnostics fill-history`,
+`diagnostics energy-catalog --save`,
 `diagnostics event-catalog --save`, `repair_rain --write` and
 `stations add` are archive writers; each takes the per-host archive-writer lock
 (`lookout.utils.archive_lock`) before it does any work, and an archive
