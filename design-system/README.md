@@ -43,7 +43,16 @@ Start from `tokens.json` for values and from the components for markup. Dark is 
 
 ## Iconography
 
-There is no icon system, no icon font, no emoji and no logo file. Marks are drawn in CSS or SVG from the tokens: chevrons are a rotated 1.5px border (a 6px square) in `ink-2`, in a 24px ring of `rule-strong` on a finding row; dots are circles in `now` (the now dot ending a line) or `rain-bar` (the live rain dot on the feature kicker). The feature tile's chevron is a rotated border in a 32px `rule-strong` ring. The product name is set in plain type, "Lookout", in Lexend at display weight 300; do not draw or approximate a logo. No favicon or app icon is in the source.
+There is no icon system, no icon font and no emoji. Marks are drawn in CSS or SVG from the tokens: chevrons are a rotated 1.5px border (a 6px square) in `ink-2`, in a 24px ring of `rule-strong` on a finding row; dots are circles in `now` (the now dot ending a line) or `rain-bar` (the live rain dot on the feature kicker). The feature tile's chevron is a rotated border in a 32px `rule-strong` ring. The product name is set in plain type, "Lookout", in Lexend at display weight 300; there is no wordmark or logo, so do not draw or approximate one. The one identity drawing is the app icon below, which is not a logo: do not set it in the site, a deck or a page as a mark. The site has no favicon.
+
+### App icon
+
+`assets/app-icon-1024.png` is the iOS app's Home Screen icon. It draws the temperature zoom cut down to three range bars that widen down the square, crossed by the now line with its dot on top. It has no text, numbers, axis or gridlines.
+
+- **Colours**, the dark theme's in both appearances: `ground` behind everything and as the gap round the now mark, `rule-strong` for each range's thin line and end dots, `temp-iqr` for its thick middle, `now` for the line and dot.
+- **Shape.** 1024 x 1024 px, square and fully opaque. iOS rounds the corners; never draw them into the file.
+- **Source.** `assets/app-icon.svg` is the editable master, and `assets/render-app-icon.sh` makes the PNG from it.
+- **Changes start here**, not in `stonematt/lookout-ios`, which takes a checked-in copy of the PNG and redraws nothing.
 
 ## Components
 
