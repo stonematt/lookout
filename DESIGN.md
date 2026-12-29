@@ -384,7 +384,7 @@ Light values are the frontmatter base keys and each `-dark` key is the same role
 - **Now Orange** (`now`): the now rule, the now dot and its label, the dot over today's bar, the current month's and current hour's outlines, the "latest" chip, and the now dot ending a line on a mini chart. It marks the thing the headline is about and nothing else. Orange replaces the earlier claret.
 
 ### Named Rules
-**The Data Owns the Hue Rule.** Chrome is slate neutral. Every saturated colour on screen is a measurement, a usual band, or the one orange "now".
+**The Data Owns the Hue Rule.** Chrome is slate neutral. Every saturated colour on screen is a measurement, a usual band, or the one orange "now". The app icon is the one exception to this rule, Now Orange and the One Now Rule: it is a drawing with no readings, so its bars measure nothing and its `now` rule and dot, standing for the present reading, carry no finding.
 
 **The One Now Rule.** `now` marks the current value or the current item that the finding is about. A tile has one orange subject.
 

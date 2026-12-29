@@ -49,7 +49,7 @@ There is no icon system, no icon font and no emoji. Marks are drawn in CSS or SV
 
 `assets/app-icon-1024.png` is the iOS app's Home Screen icon. It draws the temperature zoom cut down to three range bars that widen down the square, crossed by the now rule with its dot on top. It has no text, numbers, axis or gridlines.
 
-- **Colours**, the dark theme's in both appearances: `ground` behind everything and as the gap round the now rule and dot, `rule-strong` for each range's thin line and end dots, `temp-iqr` for its thick middle, `now` for the rule and dot.
+- **Colours**, the dark theme's in both appearances: `ground` behind everything and as the gap round the now rule and dot, `rule-strong` for each range's whisker and end dots, `temp-iqr` for its middle-half bar, `now` for the rule and dot.
 - **Shape.** 1024 x 1024 px, square and fully opaque. iOS rounds the corners; never draw them into the file.
 - **Source.** `assets/app-icon.svg` is the editable master, and `assets/render-app-icon.sh` makes the PNG from it.
 - **Changes start here**, not in `stonematt/lookout-ios`, which takes a checked-in copy of the PNG and redraws nothing.
