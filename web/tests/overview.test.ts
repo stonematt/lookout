@@ -186,6 +186,14 @@ describe("the Overview's sources footer (prototype decision 22, #604)", () => {
     );
   });
 
+  it("links the privacy policy above the version line (#807)", () => {
+    renderOverview(panel, raining);
+    const link = panel.querySelector<HTMLAnchorElement>("footer.ov-sources a[href='/privacy']")!;
+
+    expect(words(link)).toBe("Privacy");
+    expect(link.parentElement!.nextElementSibling!.className).toBe("ov-sources-version");
+  });
+
   it("carries Debug and Status icon links on the version line (#766)", () => {
     renderOverview(panel, raining);
     const version = panel.querySelector<HTMLElement>(".ov-sources-version")!;

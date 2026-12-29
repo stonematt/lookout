@@ -20,6 +20,8 @@
  * Two quiet icon links sit on that line (#766): the debug page and the status
  * document, each carrying the page's `?station=`.
  *
+ * A "Privacy" link to the policy page sits on its own line above it (#807).
+ *
  * Offers `sourcesFooter`.
  */
 import "./sources.css";
@@ -121,10 +123,22 @@ function viewLinks(search: string): HTMLAnchorElement[] {
   ];
 }
 
+/** The line linking the privacy policy. */
+function privacyLine(): HTMLParagraphElement {
+  const line = document.createElement("p");
+  line.className = "ov-sources-privacy";
+  const link = document.createElement("a");
+  link.href = "/privacy";
+  link.textContent = "Privacy";
+  line.append(link);
+  return line;
+}
+
 /**
  * The sources footer: a short line for each section drawn, or, for a
  * section not drawn because the snapshot holds nothing for it, why; then the
- * methods behind one closed disclosure; then the version line.
+ * methods behind one closed disclosure; then the privacy link and the version
+ * line.
  *
  * @param snapshot - The dashboard snapshot.
  * @param sections - The Overview's sections, in order, drawn or not.
@@ -162,6 +176,6 @@ export function sourcesFooter(
   const version = document.createElement("p");
   version.className = "ov-sources-version";
   version.append(releaseLine(), ...viewLinks(location.search));
-  footer.append(version);
+  footer.append(privacyLine(), version);
   return footer;
 }
