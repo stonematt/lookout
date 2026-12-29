@@ -3,7 +3,7 @@
  * foot, on the ground, not a tile, in Source type and `ink-3`, the tile's
  * name in `ink-2`. One short line per tile, the name run in before it; the
  * methods behind one closed fold, "How these are worked out", in the tabs'
- * fold form; the version line last. One column on a phone; two from 760px.
+ * fold form; the privacy link; the version line last. One column on a phone; two from 760px.
  */
 .ov-sources {
   margin-top: var(--s-6);
@@ -72,6 +72,14 @@
 
 .ov-sources-how {
   margin-top: var(--s-2);
+}
+
+.ov-sources-privacy {
+  margin: var(--s-2) 0 0;
+}
+
+.ov-sources-privacy a {
+  color: inherit;
 }
 
 .ov-sources-version {

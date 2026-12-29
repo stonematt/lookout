@@ -6,8 +6,14 @@ How an agent reaches Lookout's live services, and the gotchas each one hides. Se
 
 - Bucket `lookout` on the US1 satellite, S3 gateway `https://gateway.storjshare.io`.
 - The station inventory `station_inventory.json` and the archive and catalogs at the bucket root (`<MAC>.parquet`, `<MAC>.*_catalog.parquet`, `<MAC>.rain_corrections.json`). Daily archive backups under `.backups/<MAC>/<YYYYMMDD>/`; repair backups, one per archive repair and its rollback point, under `.backups/<MAC>/<YYYYMMDD>-<HHMMSS>-repair-<reason>/` (`rain-carryover` from `repair_rain --write`, `normalize` from `catchup --repair-archive`); catalog backups under `backups/`. The dashboard snapshot goes under `snapshot/` (ADR-0003).
-- **Encryption passphrase matters.** Objects are visible only to an access built with the app's passphrase. The app's S3 keys in `[lookout_storage_options]` work, and so does the local `uplink` profile `lookout-app` (Read and List, built from Matt's seed). The `uplink` profile `default` uses a different passphrase: it lists the bucket name but no objects. Derive any new credential from `lookout-app`.
+- **Encryption passphrase matters.** Objects are visible only to an access built with the passphrase that wrote them. Accesses on Matt's Mac, all on the same US1 project:
+  - The app's S3 keys in `[lookout_storage_options]`: read and write `lookout`, the app's passphrase.
+  - `uplink` profile `lookout-app`: bucket `lookout` only, read and list (writes and deletes disallowed), the app's passphrase. Derive read-only `lookout` credentials from it.
+  - `uplink` profile `default`: no restrictions (it can make buckets and mint credentials), but a different passphrase. It lists `lookout`'s keys as unreadable, and anything it writes, or any credential minted from it, is unreadable to the app.
+- Read an access's scope without printing its keys: `uplink access inspect <name> | jq -c .macaroon.caveats` (`[]` is no restrictions). The full `inspect` output holds the API key.
 - Read-only credential limited to a prefix: `uplink share --access lookout-app --readonly --register sj://lookout/<prefix>/`. The Vercel credential is one of these, for `snapshot/`.
+- **Rehearsal bucket `lookout-rehearsal`**, for runs that write a full store off live (the QA rehearsal of a release). The code takes a bucket but no key prefix, so a rehearsal needs its own bucket: `--bucket lookout-rehearsal` for the CLIs, `STORJ_BUCKET` for the site. Its credential is `~/.config/lookout/rehearsal-storj.env` (mode 600; `STORJ_ACCESS_KEY_ID`, `STORJ_SECRET_ACCESS_KEY`, `STORJ_ENDPOINT_URL`, `STORJ_BUCKET`), limited to that bucket with read, write, list and delete, expiring 2027-01-31. Load it with `set -a; . ~/.config/lookout/rehearsal-storj.env; set +a`. Matt keeps the bucket and its data between releases. To mint a new one, send the output to a mode-600 file and parse the `Access Key ID` and `Secret Key` lines from it: `uplink share --access default --readonly=false --not-after=<date> --register sj://lookout-rehearsal/`.
+- **Moving an object from the rehearsal bucket into `lookout`** (#718: Kurt's stations' archives and catalogs, 2026-12-09). The rehearsal bucket's passphrase is `default`'s, so a server-side copy would be unreadable: download the raw bytes with the rehearsal credential, upload them with the app's keys, never through pandas or the archive code. Write only into an absent key, checked just before the upload; record each file's sha256; read each object back with the app's keys and with `lookout-app`, and match sha256 and size. It needs Matt's go, like any `lookout` write. Nothing reads a `<MAC>.*` object until the MAC is in the station inventory: every listing in the code is scoped to one station's prefix.
 - `uplink access revoke` echoes the grant it revokes.
 
 ## VPS (`itri`)
@@ -17,14 +23,14 @@ How an agent reaches Lookout's live services, and the gotchas each one hides. Se
 - Live checkout `~/src/stone/lookout`, tracking `origin/main`; venv `.venv` on a uv-managed Python 3.12.
 - The system `python3` is 3.10 with no `tomllib`; run Python through the venv or `uv run --no-project --python 3.12`.
 - In-place edits of the remote secrets file get denied. Prepare the file locally (mode 600, validated with `tomllib`) and hand Matt an `scp -p -o RemoteCommand=none` command. Top-level keys go above the first `[table]`.
-- Crontab: the refresh run every 5 minutes under `flock`, and the daily 06:00 catchup through `~/bin/run_catchup.sh` (paused for #95). The `tickle_streamlit` keep-alive was removed by #86; its checkout sits at `~/src/stone/tickle_streamlit.retired-20261102`. Logs in `~/log/cron/`. A pause comments a line out as `# paused for lookout#<N> (<date>)`, with the full crontab saved to `~/crontab.bak-pre-<N>`. Read the live state with `ssh -T -o RemoteCommand=none itri 'crontab -l'` before stating it.
-- Target refresh crontab line (#244), with no `flock` and no sleep, since the run takes the repo's archive-writer lock itself:
+- Crontab, read 2026-12-09: one line, the refresh run every 5 minutes with no `flock` and no sleep, since the run takes the repo's archive-writer lock itself (#244); no user timers. Read the live state with `ssh -T -o RemoteCommand=none s.itri.me 'crontab -l'` before stating it.
 
   ```
   */5 * * * * cd /home/mstone/src/stone/lookout && lookout/bin/cron_run.sh lookout/cli/refresh.py >> /home/mstone/log/cron/refresh.log 2>&1
   ```
 
-  It replaces the current `/usr/bin/flock -n /home/mstone/log/cron/refresh.lock lookout/bin/cron_run.sh --sleep 30 lookout/cli/refresh.py` line. Swap order: #179's ops session installs it only after the repo lock is deployed to itri (the checkout's HEAD includes #244), never before. Until the swap both locks run, which is harmless.
+  Logs in `~/log/cron/`. A pause comments a line out as `# paused for lookout#<N> (<date>)`, with the full crontab saved to `~/crontab.bak-pre-<N>`.
+- **A local run against live Ambient keys shares their rate limit with this cron.** The refresh run starts at each minute ending in 0 or 5 and calls Ambient for a minute or two; a local run in that window gets 429 `above-user-rate-limit` (QA rehearsal, 2026-12-09). Start a local run at about :02 past a 5-minute mark, and retry a 429 once at the next such minute. Queue one local writer at a time: two queued rehearsal runs collide on the lock (the second exits 1, "Another archive writer holds the lock"). Wait for a start time with the Monitor tool or one background command, never nested sleep loops: a sleeping Mac stalls them silently.
 - **A merge to `main` reaches itri within 5 minutes.** `lookout/bin/cron_run.sh` runs `git pull --rebase` on the itri checkout (branch `main`) before every refresh run, and a failed pull fails that run before Python starts. So a `main` merge is a refresh-run deploy, with no separate step: order a Python release's merge with that in mind, and pause the cron first when the new code must not run yet (prior art: #179's cutover).
 
 ## Vercel
@@ -39,6 +45,8 @@ How an agent reaches Lookout's live services, and the gotchas each one hides. Se
 - The CLI prints a banner on stderr, which breaks a `jq` pipe. Run `vercel api … 2>/dev/null | jq`.
 - Deployment protection: Vercel Authentication, `all_except_custom_domains`. Previews need a Vercel login. A custom domain on Production is public.
 - The CLI sends a project's first deploy to Production. Pass `--target preview` for a preview.
+- The CLI needs the link in `.vercel/`, which only the main checkout holds; a worktree (`lookout-ops`, `.claude/worktrees/*`) answers "not linked". Run `vercel` from the main checkout.
+- **A station new in the station index shows late, by design.** A warm function reads the index at most once a minute (`STATIONS_REFRESH_MS`, `web/server/storj.ts`), so until then a `?station=` for the new MAC answers 404 "no such station". The CDN then holds `/stations` and `/dashboard` up to 5 minutes (`s-maxage=300` plus stale-while-revalidate) and `/current` and `/status` up to a minute (`web/server/handlers.ts`). After `stations add` and the next refresh run, allow about 5 minutes before calling a missing station a defect (2026-12-09: a 404 on `/current` cleared within a minute, `/stations` within 4).
 
 ## Healthchecks.io
 

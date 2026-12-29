@@ -10,3 +10,6 @@ ${CLAUDE_PROJECT_DIR}/
 # direnv
 .envrc
 .direnv/
+
+# graphify knowledge graph: local only, refreshed by the post-merge hook on dev
+graphify-out/

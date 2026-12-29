@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="What the Lookout iOS app, this Lookout server and this website keep and see."
+    />
+    <title>Privacy · Lookout</title>
+    <link rel="stylesheet" href="/src/styles/privacy.css" />
+  </head>
+  <body>
+    <main class="policy">
+      <p><a href="/">Lookout</a></p>
+      <h1>Privacy policy</h1>
+      <p class="policy-date">Effective <time datetime="2026-12-29">29 December 2026</time></p>
+
+      <p>
+        Lithos Uplift publishes Lookout. This policy covers the Lookout iOS app, the Lookout server
+        at lookout.stonecover.com and this website.
+      </p>
+
+      <h2>What the app keeps on your phone</h2>
+      <ul>
+        <li>Your list of Lookout servers, and which one is open.</li>
+        <li>The last station you chose on each server.</li>
+        <li>The last list of stations (the station index) from each server.</li>
+        <li>The last reading summary (the snapshot) for each station.</li>
+      </ul>
+      <p>
+        The saved station lists and snapshots are in the app’s cache, which iOS may clear. The app
+        has no accounts, no analytics and no crash reporting of its own.
+      </p>
+
+      <h2>Removing a server</h2>
+      <p>
+        Removing a server only takes it off your list. Its last station choice and saved snapshots
+        stay on your phone, in case you add the server again.
+      </p>
+
+      <h2>What a Lookout server sees</h2>
+      <p>
+        The app asks a Lookout server for its station index and snapshots. The server sees those
+        requests, including your IP address.
+      </p>
+
+      <h2>Other people’s servers</h2>
+      <p>
+        You can add a Lookout server that someone else runs. Its operator sees the requests your app
+        makes to it. This policy does not cover that server.
+      </p>
+
+      <h2>The website</h2>
+      <p>
+        The website keeps one setting in your browser’s local storage: the list size you pick on the
+        Rain Events tab. It stays in your browser. The website sets no cookies, runs no analytics or
+        service worker, and loads nothing from other companies’ addresses.
+      </p>
+      <p>
+        Your browser asks lookout.stonecover.com for the pages and the weather data. If you pick a
+        station, its hardware ID (MAC address) is part of the address, so it can show up in your
+        browser history and in request logs.
+      </p>
+
+      <h2>Request logs</h2>
+      <p>
+        Vercel hosts lookout.stonecover.com. Vercel receives every request to it, from the website
+        and from the app. Its
+        <a href="https://vercel.com/legal/privacy-policy">privacy notice</a> says it collects
+        visitors’ IP addresses, the location worked out from the address (city and country) and
+        information about the system making the request. Its logs also record the page or data asked
+        for and the user agent (the name of your browser or app).
+      </p>
+      <p>We can see these in Vercel for a short time on the plan we use (Hobby):</p>
+      <ul>
+        <li>Runtime logs: 1 hour.</li>
+        <li>Firewall traffic, which lists IP addresses and user agents: 24 hours.</li>
+        <li>Request and performance figures: 12 hours.</li>
+      </ul>
+      <p>
+        Those are the times we can view the data. Vercel’s privacy notice does not give a fixed
+        period for how long Vercel itself keeps it. We do not send these logs to any other service.
+      </p>
+      <p>
+        The server code that answers your requests writes a log line only when something fails. It
+        does not put your IP address or user agent in it. A failure line can include a station’s MAC
+        address.
+      </p>
+
+      <h2>TestFlight testers</h2>
+      <p>
+        If you test the app through TestFlight, Apple collects crash logs and usage information and
+        shares them with us, as the developer. You cannot opt out of this while testing. If you send
+        feedback, Apple collects and shares that too. This data can include your name and email
+        address. If you joined only through a public link, we do not see your name or email address
+        unless you add your email to feedback or send email feedback through TestFlight. Apple does
+        not let a developer share this information with third parties. See
+        <a href="https://www.apple.com/legal/privacy/data/en/test-flight/"
+          >TestFlight &amp; Privacy</a
+        >.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        Questions about this policy:
+        <a href="mailto:lookout@stonecover.com">lookout@stonecover.com</a>
+      </p>
+    </main>
+  </body>
+</html>

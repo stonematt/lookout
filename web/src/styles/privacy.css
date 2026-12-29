@@ -1,0 +1,50 @@
+/*
+ * The privacy policy page (`privacy.html`): one column of running text on the
+ * ground. It loads as a stylesheet link, so the page needs no script, and
+ * light and dark follow the OS through the tokens.
+ */
+@import "@fontsource-variable/lexend/wght.css";
+@import "./tokens.css";
+@import "./base.css";
+
+.policy {
+  max-width: calc(62ch + 2 * var(--gutter));
+  margin: 0 auto;
+  padding: var(--s-5) var(--gutter) var(--s-8);
+  overflow-wrap: anywhere;
+}
+
+/* DESIGN.md Layout: the gutter is 24px from 760px; no script sets data-layout */
+@media (min-width: 760px) {
+  .policy {
+    --gutter: 24px;
+  }
+}
+
+.policy h1 {
+  margin-top: var(--s-4);
+  font-size: var(--type-finding-lead);
+  font-weight: 500;
+}
+
+.policy h2 {
+  margin-top: var(--s-6);
+  font-size: var(--type-finding);
+  font-weight: 500;
+}
+
+.policy :is(p, ul) {
+  margin-top: var(--s-3);
+  text-wrap: pretty;
+}
+
+.policy ul {
+  margin-bottom: 0;
+  padding-left: var(--s-5);
+}
+
+.policy .policy-date {
+  margin-top: var(--s-1);
+  font-size: var(--type-source);
+  color: var(--ink-3);
+}
