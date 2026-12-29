@@ -316,6 +316,7 @@ contrast:
   - {fg: temp-mild, bg: temp-band, min: 3, themes: [light, dark]}
   - {fg: temp-warm, bg: temp-band, min: 3, themes: [light, dark]}
   - {fg: temp-iqr, bg: tile, min: 3, themes: [light, dark]}
+  - {fg: temp-iqr, bg: ground, min: 3, themes: [light, dark]}
   - {fg: sun-line, bg: tile, min: 3, themes: [light, dark]}
   - {fg: sun-line, bg: sun-band, min: 3, themes: [light, dark]}
   - {fg: sun-bar, bg: tile, min: 3, themes: [light, dark]}
@@ -347,6 +348,8 @@ The page is a grid of quiet slate tiles on a darker ground (or white tiles on a 
 Colour is kept for data. Rain is blue, sun is gold, temperature runs cool blue to warm orange, and one orange marks "now". The chrome is near-greyscale slate. One readable family, Lexend, sets every word and number. The system is built for dyslexic readers: text is left-aligned, nothing is italic, there are no all-caps runs, line height is generous, measures are short, and no text is under 12px.
 
 The record is honest about itself. Gaps are hatched, never smoothed over. A live value beats an archived one. Each fact is computed once and agrees everywhere it appears. There are no forecasts: a weather app does that, and Lookout says so.
+
+The iOS app icon is drawn from the temperature zoom; the "App icon" section of `design-system/README.md` describes it.
 
 **Key Characteristics:**
 - An Overview tile is a number, a short delta and a mini chart; its zoom carries the finding headline and the full charts.
