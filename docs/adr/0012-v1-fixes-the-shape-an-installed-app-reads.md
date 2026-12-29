@@ -45,8 +45,11 @@ which may run an older release than Matt's.
    does not use it up. After that, v1 answers `410 Gone`.
 7. **The app can tell which side is behind.** `410` means the app is
    behind. A `404` for the version it wants, while `/api/v1/version` still
-   answers, means the server is behind. `/api/v1/version` therefore outlives
-   the v1 documents. Each app build reads one API version.
+   answers, means the server is behind. Lookout's own `404` (an unlisted
+   station, a document not published yet) carries a JSON `error` and is
+   not this signal; a path the server lacks has no such body.
+   `/api/v1/version` therefore outlives the v1 documents. Each app build
+   reads one API version.
 
 ## Considered options
 
