@@ -14,10 +14,17 @@
   overflow-wrap: anywhere;
 }
 
+/* DESIGN.md Layout: the gutter is 24px from 760px; no script sets data-layout */
+@media (min-width: 760px) {
+  .policy {
+    --gutter: 24px;
+  }
+}
+
 .policy h1 {
   margin-top: var(--s-4);
   font-size: var(--type-finding-lead);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .policy h2 {

@@ -3,7 +3,7 @@
  * built page at a clean path (`/privacy` for `privacy.html`). The read
  * functions' rewrites are `dev-fixtures.ts`'s to answer.
  *
- * Offers `pageFor` and `cleanPathPages`.
+ * Offers `cleanPathPages`.
  */
 import { readFileSync } from "node:fs";
 
@@ -20,7 +20,7 @@ const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url
  * @returns The `.html` page with the same query, or null when no rewrite to a
  *   page matches.
  */
-export function pageFor(url: string): string | null {
+function pageFor(url: string): string | null {
   const [path, ...query] = url.split("?");
   const rule = config.rewrites.find((r) => r.source === path && r.destination.endsWith(".html"));
   return rule ? [rule.destination, ...query].join("?") : null;
