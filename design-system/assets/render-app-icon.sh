@@ -12,6 +12,6 @@ trap 'rm -rf "$tmp"' EXIT
 
 "$chrome" --headless --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
   --user-data-dir="$tmp/profile" --window-size=1024,1024 \
-  --screenshot="$tmp/shot.png" "file://$dir/app-icon.svg"
+  --screenshot="$tmp/shot.png" "$dir/app-icon.svg"
 # Drop the alpha channel: iOS refuses a transparent app icon.
 magick "$tmp/shot.png" -alpha off -strip "PNG24:$out"
