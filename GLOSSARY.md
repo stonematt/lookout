@@ -123,6 +123,16 @@ Vercel site reads it and computes nothing itself. Its full form is the
 `schema_version`; the contract rules live in `lookout/snapshot/model.py`.
 _Avoid_: cache, export, payload.
 
+### client API
+
+The versioned paths (`/api/v1/…`) that Lookout's own installed clients, the
+iOS app and its widgets, read snapshot documents from. The version in the
+path fixes the shape of the documents, on every Lookout deployment; the
+snapshot's `schema_version` is the separate contract between the refresh run
+and the site. See
+[ADR-0012](docs/adr/0012-v1-fixes-the-shape-an-installed-app-reads.md).
+_Avoid_: public API, app API, mobile API.
+
 ### context block
 
 The small part of the snapshot that `/current` serves next to Ambient's live
@@ -146,6 +156,14 @@ serves one at `/status`. A run skipped for a held lock writes none. It is
 not part of the snapshot, so `SCHEMA_VERSION` does not cover it
 (`lookout/snapshot/status.py`).
 _Avoid_: heartbeat (that is the Healthchecks ping), run log.
+
+### stale
+
+A snapshot is stale once its newest reading is 15 minutes old or older.
+Lookout decides the limit; the reader counts the age on its own clock,
+because an old snapshot cannot know how old it is now.
+_Avoid_: outdated, expired; offline (that is the reader without a
+connection).
 
 ### gap status
 
@@ -320,6 +338,8 @@ The time of the archive's last gauge tip, after carryover corrections. It
 is **raining** while last rain is within 30 minutes. Last rain answers "when
 did it last rain"; it never measures a **dry spell**, which counts whole dry
 days.
+Ambient's own `lastRain` stamp is a different value from a different source;
+where a snapshot carries both, a client shows last rain.
 _Avoid_: lastRain (Ambient's field, for this measure), time since rain.
 
 ### wet hour
