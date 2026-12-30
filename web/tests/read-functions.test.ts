@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeError } from "../server/errors.js";
 import { SCHEMA_VERSION } from "../src/snapshot.js";
 import type { Scenario } from "./golden.js";
-import { golden, goldenText } from "./golden.js";
+import { golden, goldenPrevious, goldenText } from "./golden.js";
 
 const MAC = "00:11:22:33:44:55";
 /** A second station in the index, with the dry golden as its snapshot. */
@@ -131,6 +131,8 @@ let currentGET: Get;
 let dashboardGET: Get;
 let statusGET: Get;
 let stationsGET: Get;
+let v1DashboardGET: Get;
+let v1StationsGET: Get;
 
 beforeEach(async () => {
   world = {
@@ -152,6 +154,8 @@ beforeEach(async () => {
   dashboardGET = (await import("../api/dashboard.js")).GET;
   statusGET = (await import("../api/status.js")).GET;
   stationsGET = (await import("../api/stations.js")).GET;
+  v1DashboardGET = (await import("../api/v1/dashboard.js")).GET;
+  v1StationsGET = (await import("../api/v1/stations.js")).GET;
 });
 
 afterEach(() => {
@@ -685,6 +689,85 @@ describe("a query string", () => {
     const fn = path.slice(1, path.indexOf("?"));
     expect(response.headers.get("location")).toBe(`${fn}?${station(MAC)}`);
     expect(world.calls).toHaveLength(0);
+  });
+});
+
+describe("the client API, /api/v1 (ADR-0012)", () => {
+  const DASHBOARD_KEY = `snapshot/${MAC}.dashboard.json`;
+  let logged: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    logged.mockRestore();
+  });
+
+  /** What a caller sees of a response. */
+  const seen = async (response: Response) => ({
+    status: response.status,
+    cache: response.headers.get("cache-control"),
+    location: response.headers.get("location"),
+    body: await response.text(),
+  });
+
+  it.each<[string, number, string, () => void]>([
+    ["the default station", 200, "", () => undefined],
+    ["a listed station", 200, `?${station(OTHER)}`, () => undefined],
+    ["another spelling of a station", 308, `?station=${OTHER.toLowerCase()}`, () => undefined],
+    ["an unknown parameter", 400, "?x=1", () => undefined],
+    ["a malformed station", 400, "?station=nope", () => undefined],
+    ["an unlisted station", 404, `?${station(STRANGER)}`, () => undefined],
+    ["a station with no snapshot", 404, `?${station(NEW)}`, () => undefined],
+    ["no station index", 404, "", () => (world.index = null)],
+    ["a failed Storj read", 502, "", () => (world.storjStatus = 500)],
+    ["an unset variable", 500, "", () => vi.stubEnv("STORJ_BUCKET", "")],
+  ])("answers /api/v1/dashboard as /dashboard for %s", async (_case, status, query, arrange) => {
+    arrange();
+    const v1 = await seen(await v1DashboardGET(get(`/api/v1/dashboard${query}`)));
+    expect(v1.status).toBe(status);
+    expect(v1).toEqual(await seen(await dashboardGET(get(`/dashboard${query}`))));
+  });
+
+  it("redirects within /api/v1", async () => {
+    const asked = `https://lookout.test/api/v1/dashboard?station=${MAC}`;
+    const response = await v1DashboardGET(new Request(asked));
+    expect(new URL(response.headers.get("location")!, asked).href).toBe(
+      `https://lookout.test/api/v1/dashboard?${station(MAC)}`,
+    );
+  });
+
+  it("refuses the schema 4 dashboard the site still reads", async () => {
+    world.bodies[DASHBOARD_KEY] = JSON.stringify(goldenPrevious("raining", "dashboard"));
+    expect((await dashboardGET(get("/dashboard"))).status).toBe(200);
+    const response = await v1DashboardGET(get("/api/v1/dashboard"));
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("s-maxage=15");
+  });
+
+  it("refuses a schema 6 dashboard", async () => {
+    const doc = golden("raining", "dashboard") as Record<string, unknown>;
+    world.bodies[DASHBOARD_KEY] = JSON.stringify({ ...doc, schema_version: 6 });
+    expect((await v1DashboardGET(get("/api/v1/dashboard"))).status).toBe(502);
+  });
+
+  it.each<[string, number, string, () => void]>([
+    ["the index", 200, "", () => undefined],
+    [
+      "a site narrowed to its own stations",
+      200,
+      "",
+      () => vi.stubEnv("SITE_STATIONS", `${OTHER},${MAC}`),
+    ],
+    ["an unknown parameter", 400, "?x=1", () => undefined],
+    ["no station index", 404, "", () => (world.index = null)],
+    ["a failed Storj read", 502, "", () => (world.indexStatus = 500)],
+  ])("answers /api/v1/stations as /stations for %s", async (_case, status, query, arrange) => {
+    arrange();
+    const v1 = await seen(await v1StationsGET(get(`/api/v1/stations${query}`)));
+    expect(v1.status).toBe(status);
+    expect(v1).toEqual(await seen(await stationsGET(get(`/stations${query}`))));
   });
 });
 

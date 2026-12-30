@@ -47,6 +47,7 @@ import {
   errorResponse,
   handleCurrent,
   handleDashboard,
+  handleDashboardV1,
   handleStations,
   handleStatus,
 } from "./handlers.js";
@@ -215,7 +216,7 @@ const DEV_PARAMS = ["fixture", "age", "variant"] as const;
 
 /**
  * Answer a lane-server request for `/dashboard`, `/current`, `/event`,
- * `/status`, `/stations` or `/api/v1/version`.
+ * `/status`, `/stations` or a client API path (`/api/v1/…`, ADR-0012).
  *
  * @param url - The request path and query, e.g. `/dashboard?fixture=raining`.
  * @param env - The environment (`LOOKOUT_FIXTURE`, `LOOKOUT_AGE_MIN`).
@@ -234,6 +235,8 @@ export async function devResponse(url: string, env: Env, nowMs: number): Promise
     "/event": handleEvent,
     "/status": handleStatus,
     "/stations": handleStations,
+    "/api/v1/dashboard": handleDashboardV1,
+    "/api/v1/stations": handleStations,
   }[parsed.pathname];
   if (!handler) return null;
 
@@ -270,7 +273,8 @@ export async function devResponse(url: string, env: Env, nowMs: number): Promise
 
 /**
  * A Vite plugin serving `/dashboard`, `/current`, `/event`, `/status` and
- * `/stations` from the goldens on the dev server, and on `vite preview` over the built page,
+ * `/stations`, and the client API's `/api/v1/dashboard` and `/api/v1/stations`,
+ * from the goldens on the dev server, and on `vite preview` over the built page,
  * and `/api/v1/version` from the checkout.
  *
  * @returns The plugin.

@@ -16,6 +16,11 @@
  *   own stations, in its own order (`server/site-stations.ts`), so every
  *   read here follows it unchanged.
  *
+ * The client API (ADR-0012) serves the dashboard and the station index to
+ * installed clients at `/api/v1/dashboard` and `/api/v1/stations`, through
+ * these same handlers. `handleDashboardV1` differs in one way: it holds the
+ * document to v1's own schema version, not to the versions this site reads.
+ *
  * The CDN keys its cache on the whole URL, so each read function reads its
  * sources only at one spelling of its URL: the bare path, plus its own
  * parameters (`station`, and `/event`'s `start`) in one spelling. An unknown
@@ -36,6 +41,8 @@
 import type { CurrentReading, LastData, StationId } from "../src/snapshot.js";
 import {
   SCHEMA_VERSION,
+  SNAPSHOT_SCHEMA_VERSIONS,
+  SnapshotContractError,
   newestObservation,
   parseContext,
   parseDashboard,
@@ -68,6 +75,12 @@ export const STATIONS_CACHE = DASHBOARD_CACHE;
  * not cache a 5xx; for those, `stale-if-error` on the good copy stands in.
  */
 export const FAILURE_CACHE = "s-maxage=15";
+
+/**
+ * The schema version a v1 dashboard document carries for as long as v1
+ * lives (ADR-0012). It does not follow `SCHEMA_VERSION`.
+ */
+export const V1_DASHBOARD_SCHEMA_VERSION = 5;
 
 /** A redirect to a read function's one URL never changes. */
 export const CANONICAL_CACHE = "s-maxage=3600";
@@ -265,10 +278,15 @@ export async function stationQuery(
  *
  * @param request - The incoming request; see `checkQuery`.
  * @param sources - Where to read.
+ * @param versions - The schema versions the caller can read.
  * @returns 200 with the document, 404 without one, 502 when Storj fails or
  *   the document breaks the contract.
  */
-export async function handleDashboard(request: Request, sources: ReadSources): Promise<Response> {
+export async function handleDashboard(
+  request: Request,
+  sources: ReadSources,
+  versions: readonly number[] = SNAPSHOT_SCHEMA_VERSIONS,
+): Promise<Response> {
   const query = await stationQuery(request, sources, "dashboard");
   if (query instanceof Response) return query;
   const mac = query.mac;
@@ -283,12 +301,29 @@ export async function handleDashboard(request: Request, sources: ReadSources): P
     return errorResponse(404, `no snapshot for station ${mac}`, FAILURE_CACHE);
   }
   try {
-    parseDashboard(JSON.parse(text));
+    const { schema_version } = parseDashboard(JSON.parse(text));
+    if (!versions.includes(schema_version)) {
+      throw new SnapshotContractError(
+        `dashboard: schema_version ${schema_version}, this path serves ${versions.join(" or ")}`,
+      );
+    }
   } catch (error) {
     console.error("dashboard: snapshot breaks the contract", describeError(error));
     return errorResponse(502, "the snapshot does not match this site", FAILURE_CACHE);
   }
   return jsonResponse(text, 200, DASHBOARD_CACHE);
+}
+
+/**
+ * GET /api/v1/dashboard: the dashboard document for installed clients
+ * (ADR-0012), as `/dashboard` serves it, held to v1's schema version.
+ *
+ * @param request - The incoming request; see `checkQuery`.
+ * @param sources - Where to read.
+ * @returns As `handleDashboard`; 502 for any other schema version.
+ */
+export function handleDashboardV1(request: Request, sources: ReadSources): Promise<Response> {
+  return handleDashboard(request, sources, [V1_DASHBOARD_SCHEMA_VERSION]);
 }
 
 /**
