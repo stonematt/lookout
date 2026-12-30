@@ -353,6 +353,18 @@ describe("the schema versions (ADR-0008)", () => {
     expect(CURVE_SCHEMA_VERSIONS).toContain(PREVIOUS_SCHEMA_VERSION);
   });
 
+  it("reads a dashboard without its stale limit, and refuses a malformed one", () => {
+    const doc = golden("dry", "dashboard") as Record<string, unknown>;
+    expect(parseDashboard(doc).stale_after_minutes).toBe(15);
+    const { stale_after_minutes: _, ...without } = doc;
+    expect(parseDashboard(without)).not.toHaveProperty("stale_after_minutes");
+    for (const bad of [0, null, "15"]) {
+      expect(() => parseDashboard({ ...doc, stale_after_minutes: bad })).toThrow(
+        /stale_after_minutes/,
+      );
+    }
+  });
+
   it("reads a v4 dashboard without hero_lead", () => {
     for (const scenario of SCENARIOS) {
       const snap = parseDashboard(goldenPrevious(scenario, "dashboard"));

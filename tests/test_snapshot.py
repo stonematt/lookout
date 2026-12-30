@@ -269,6 +269,9 @@ class TestDocuments:
         assert "hero_lead" not in snapshot.dashboard()
         assert "hero_lead" not in snapshot.context()
 
+    def test_the_dashboard_says_when_its_reading_turns_stale(self):
+        assert dry_station().dashboard()["stale_after_minutes"] == 15
+
     def test_the_context_block_is_the_slice_of_the_dashboard_current_needs(self):
         dashboard = raining_station().dashboard()
         context = raining_station().context()

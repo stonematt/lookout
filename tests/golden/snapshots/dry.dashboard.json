@@ -14763,5 +14763,6 @@
     "wet_or_dry": "Wet hours",
     "ten_days": "Last 10 days"
   },
+  "stale_after_minutes": 15,
   "stale_catalogs": []
 }

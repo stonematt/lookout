@@ -51,7 +51,7 @@ import "./styles/tiles.css";
 
 import { html, make, spoken } from "./dom.js";
 import type { Html } from "./dom.js";
-import { STALE_AFTER_MS, formatDuration, formatStamp } from "./format.js";
+import { formatDuration, formatStamp, staleAfterMs } from "./format.js";
 import { currentLayout } from "./layout.js";
 import type { DashboardSnapshot, GapStatus } from "./snapshot.js";
 
@@ -385,7 +385,7 @@ export function archiveLagMs(snapshot: DashboardSnapshot): number {
  */
 export function lagCaveat(snapshot: DashboardSnapshot): string | null {
   const lag = archiveLagMs(snapshot);
-  return lag > STALE_AFTER_MS ? `archive ${formatDuration(lag)} behind` : null;
+  return lag > staleAfterMs(snapshot) ? `archive ${formatDuration(lag)} behind` : null;
 }
 
 /** What a tile's source note says. */

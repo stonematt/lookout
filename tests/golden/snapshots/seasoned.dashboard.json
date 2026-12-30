@@ -21482,5 +21482,6 @@
     "wet_or_dry": "Dry spell",
     "ten_days": "Highs over usual"
   },
+  "stale_after_minutes": 15,
   "stale_catalogs": []
 }

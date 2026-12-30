@@ -277,6 +277,12 @@ describe("the chip's conditions at their edges", () => {
     expect(at(15 * 60_000 + 60_000)).toBe("archive 16 m behind");
     expect(lagCaveat({ ...snapshot, archive_newest_ms: null })).toBeNull();
   });
+
+  it("takes the lag's limit from the snapshot", () => {
+    const snapshot = parsed("raining");
+    const lagged = { ...snapshot, archive_newest_ms: snapshot.observed_at_ms! - 16 * 60_000 };
+    expect(lagCaveat({ ...lagged, stale_after_minutes: 20 })).toBeNull();
+  });
 });
 
 describe("the source line's words", () => {

@@ -5,9 +5,9 @@ import {
   daysBetween,
   waterYearSpan,
   MONTHS,
-  STALE_AFTER_MS,
   WATER_MONTHS,
   dataAge,
+  staleAfterMs,
   dayText,
   degrees,
   formatDayCount,
@@ -224,13 +224,21 @@ describe("compassPoint", () => {
 describe("dataAge", () => {
   const observed = Date.UTC(2026, 0, 9, 0, 45);
 
-  it("is fresh up to 15 minutes", () => {
+  it("is fresh under 15 minutes and stale from 15 on, as Python counts it", () => {
     expect(dataAge(observed, observed + 3 * MIN)).toEqual({
       ageMs: 3 * MIN,
       stale: false,
       text: "3 m ago",
     });
-    expect(dataAge(observed, observed + STALE_AFTER_MS).stale).toBe(false);
+    expect(dataAge(observed, observed + 15 * MIN - 1).stale).toBe(false);
+    expect(dataAge(observed, observed + 15 * MIN).stale).toBe(true);
+  });
+
+  it("takes its limit from the snapshot, or 15 minutes from one without it", () => {
+    const limit = staleAfterMs({ stale_after_minutes: 5 });
+    expect(dataAge(observed, observed + 5 * MIN - 1, limit).stale).toBe(false);
+    expect(dataAge(observed, observed + 5 * MIN, limit).stale).toBe(true);
+    expect(staleAfterMs({})).toBe(15 * MIN);
   });
 
   it("turns stale past 15 minutes and keeps counting", () => {

@@ -46,6 +46,7 @@ from lookout.snapshot.wet_hours import wet_hours
 from lookout.snapshot.wet_mode import wet_mode
 from lookout.snapshot.widget import widget_view
 from lookout.snapshot.wind import wind_rose
+from lookout.utils.dateutc import STATION_FRESH_MINUTES
 
 
 def build_snapshot(
@@ -141,4 +142,5 @@ def build_snapshot(
         wet_hours=wet_hours(stitched, clock),
         wet_mode=mode,
         tile_titles=tile_titles(mode, temperature.ten_day_highs),
+        stale_after_minutes=STATION_FRESH_MINUTES,
     )

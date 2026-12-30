@@ -28,7 +28,7 @@
  * selector, a dropdown of the index in order; with one there is nothing to
  * choose and the name stays a heading.
  */
-import { STALE_AFTER_MS, dataAge, dayText, formatStamp, localDay } from "./format.js";
+import { dataAge, dayText, formatStamp, localDay, staleAfterMs } from "./format.js";
 import type { CurrentReading, DashboardSnapshot, StationId } from "./snapshot.js";
 import { newestObservation } from "./snapshot.js";
 import type { StationIndex } from "./stations.js";
@@ -77,21 +77,23 @@ export function figuresTime(snapshot: DashboardSnapshot): number {
 /**
  * Whether the figures need their own line: they are stale, and the reading
  * line would otherwise suggest they are fresher than they are (the reading
- * is fresh, or more than 15 minutes newer).
+ * is fresh, or newer by more than the stale limit).
  *
  * @param readingMs - The newest observation from either source, or null.
  * @param figuresMs - When the page's figures were observed, or null.
  * @param nowMs - The browser's clock.
+ * @param staleMs - The stale limit; see `staleAfterMs`.
  * @returns True to show the figures' line.
  */
 export function figuresLag(
   readingMs: number | null,
   figuresMs: number | null,
   nowMs: number,
+  staleMs: number = staleAfterMs({}),
 ): boolean {
   if (readingMs === null || figuresMs === null) return false;
-  if (!dataAge(figuresMs, nowMs).stale) return false;
-  return !dataAge(readingMs, nowMs).stale || readingMs - figuresMs > STALE_AFTER_MS;
+  if (!dataAge(figuresMs, nowMs, staleMs).stale) return false;
+  return !dataAge(readingMs, nowMs, staleMs).stale || readingMs - figuresMs > staleMs;
 }
 
 /** One line of the header: a dot, a labelled time and an age. */
@@ -164,6 +166,7 @@ export function mountHeader(host: HTMLElement, now: () => number = Date.now): He
   let station: StationId | null = null;
   let observedAtMs: number | null = null;
   let figuresAtMs: number | null = null;
+  let staleMs = staleAfterMs({});
   let shown = false;
   let failed = false;
 
@@ -171,12 +174,12 @@ export function mountHeader(host: HTMLElement, now: () => number = Date.now): He
     if (!shown) return;
     delete reading.root.dataset.failed;
     const clock = now();
-    const age = dataAge(observedAtMs, clock);
+    const age = dataAge(observedAtMs, clock, staleMs);
     reading.age.textContent = age.text;
     reading.root.dataset.stale = String(age.stale);
 
-    const own = dataAge(figuresAtMs, clock);
-    figures.root.hidden = !figuresLag(observedAtMs, figuresAtMs, clock);
+    const own = dataAge(figuresAtMs, clock, staleMs);
+    figures.root.hidden = !figuresLag(observedAtMs, figuresAtMs, clock, staleMs);
     figures.age.textContent = own.text;
     figures.root.dataset.stale = String(own.stale);
     // With two lines, "Reading" alone could be taken for the figures' time.
@@ -267,6 +270,7 @@ export function mountHeader(host: HTMLElement, now: () => number = Date.now): He
       station = null;
       observedAtMs = null;
       figuresAtMs = null;
+      staleMs = staleAfterMs({});
       batteries.replaceChildren();
       shown = false;
       failed = false;
@@ -280,6 +284,7 @@ export function mountHeader(host: HTMLElement, now: () => number = Date.now): He
     showSnapshot(snapshot) {
       failed = false;
       figuresAtMs = figuresTime(snapshot);
+      staleMs = staleAfterMs(snapshot);
       showBatteries(snapshot);
       take(snapshot.station, snapshot.observed_at_ms);
     },

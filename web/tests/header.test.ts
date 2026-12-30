@@ -55,11 +55,11 @@ describe("the header", () => {
     expect(stale()).toBe("false");
   });
 
-  it("turns stale past 15 minutes as the clock runs, with no new data", () => {
+  it("turns stale at 15 minutes as the clock runs, with no new data", () => {
     const header = mountHeader(host, () => clock);
     header.showSnapshot(raining);
 
-    clock = RAINING_OBSERVED + 15 * MIN;
+    clock = RAINING_OBSERVED + 15 * MIN - 1;
     header.tick();
     expect(stale()).toBe("false");
 
@@ -226,6 +226,17 @@ describe("the figures' own age", () => {
     expect(text(".masthead-reading .masthead-age")).toBe("Stale: 1 h old");
     expect(figuresShown()).toBe(true);
     expect(text(".masthead-figures .masthead-age")).toBe("Stale: 6 h old");
+  });
+
+  it("turns stale at the snapshot's own limit, and forgets it with the station", () => {
+    clock = RAINING_OBSERVED + 6 * MIN;
+    const header = mountHeader(host, () => clock);
+    header.showSnapshot({ ...raining, stale_after_minutes: 5 });
+    expect(stale()).toBe("true");
+
+    header.reset();
+    header.showCurrent(live(RAINING_OBSERVED));
+    expect(stale()).toBe("false");
   });
 
   it("decides the figures' line from the two times alone", () => {
