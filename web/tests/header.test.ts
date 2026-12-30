@@ -241,12 +241,12 @@ describe("the figures' own age", () => {
 
   it("decides the figures' line from the two times alone", () => {
     const now = RAINING_OBSERVED + HOUR;
-    expect(figuresLag(now - MIN, now - 10 * MIN, now)).toBe(false); // both fresh
-    expect(figuresLag(now - MIN, now - 16 * MIN, now)).toBe(true); // figures stale
-    expect(figuresLag(now - 20 * MIN, now - 30 * MIN, now)).toBe(false); // close
-    expect(figuresLag(now - 20 * MIN, now - 40 * MIN, now)).toBe(true); // far apart
-    expect(figuresLag(null, now - HOUR, now)).toBe(false);
-    expect(figuresLag(now, null, now)).toBe(false);
+    expect(figuresLag(now - MIN, now - 10 * MIN, now, 15 * MIN)).toBe(false); // both fresh
+    expect(figuresLag(now - MIN, now - 16 * MIN, now, 15 * MIN)).toBe(true); // figures stale
+    expect(figuresLag(now - 20 * MIN, now - 30 * MIN, now, 15 * MIN)).toBe(false); // close
+    expect(figuresLag(now - 20 * MIN, now - 40 * MIN, now, 15 * MIN)).toBe(true); // far apart
+    expect(figuresLag(null, now - HOUR, now, 15 * MIN)).toBe(false);
+    expect(figuresLag(now, null, now, 15 * MIN)).toBe(false);
   });
 
   it("dates the figures by the snapshot's observation, else its build", () => {

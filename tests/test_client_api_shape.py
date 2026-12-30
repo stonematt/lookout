@@ -11,6 +11,9 @@ The record is not a golden: no command regenerates it. When a test here
 fails, the change is breaking for installed apps. Make it additive, or give
 v1 its own document first (ADR-0012, point 4) and point `V1_DOCUMENTS` at it.
 Add a new field's line to the record by hand once a client reads it.
+
+The record holds types, not values: a new or renamed word in a field that
+holds words ("above", "rain_event") passes here.
 """
 
 import json
@@ -166,14 +169,14 @@ def recorded(name: str) -> Shape:
 
 
 @pytest.mark.parametrize("name", sorted(V1_DOCUMENTS))
-def test_every_promised_field_keeps_its_type(name):
+def test_every_promised_field_keeps_its_type(name: str) -> None:
     cls, _ = V1_DOCUMENTS[name]
 
     assert breaks(recorded(name), declared_shape(cls)) == []
 
 
 @pytest.mark.parametrize("name", sorted(V1_DOCUMENTS))
-def test_published_documents_hold_what_was_promised(name):
+def test_published_documents_hold_what_was_promised(name: str) -> None:
     documents = [
         json.loads(path.read_text())
         for path in sorted(GOLDEN.glob(V1_DOCUMENTS[name][1]))
@@ -191,28 +194,28 @@ class TestWhatCountsAsBreaking:
         "rain_in": frozenset({"number", "null"}),
     }
 
-    def test_an_added_field_does_not(self):
+    def test_an_added_field_does_not(self) -> None:
         now = {**self.promised, "new": frozenset({"string"})}
 
         assert breaks(self.promised, now) == []
 
-    def test_a_removed_field_does(self):
+    def test_a_removed_field_does(self) -> None:
         now = {"at_ms": self.promised["at_ms"]}
 
         assert breaks(self.promised, now) == ["rain_in is gone"]
 
     @pytest.mark.parametrize("kind", ["string", "number", "null"])
-    def test_a_type_an_integer_reader_cannot_take_does(self, kind):
+    def test_a_type_an_integer_reader_cannot_take_does(self, kind: str) -> None:
         now = {**self.promised, "at_ms": frozenset({"integer", kind})}
 
         assert len(breaks(self.promised, now)) == 1
 
-    def test_a_narrower_type_does_not(self):
+    def test_a_narrower_type_does_not(self) -> None:
         now = {**self.promised, "rain_in": frozenset({"integer"})}
 
         assert breaks(self.promised, now) == []
 
-    def test_a_document_that_lacks_a_field_or_retypes_it_does(self):
+    def test_a_document_that_lacks_a_field_or_retypes_it_does(self) -> None:
         assert published_breaks(self.promised, {"at_ms": "soon"}) == [
             "at_ms is string, promised ['integer']",
             "rain_in is missing",

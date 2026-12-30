@@ -36,6 +36,11 @@ rewritten, so the site reads every version listed in its
 shape alone adds the new version there; one that changes it makes the site
 refuse every curve file already written.
 
+Installed apps read the dashboard document at `/api/v1`, which stays at
+schema 5 (ADR-0012). There, a field that starts to be null is breaking too,
+even as a correction: `tests/test_client_api_shape.py` holds what was
+promised.
+
 Golden documents for the TypeScript tests live in `tests/golden/snapshots/`
 (see `tests/test_snapshot.py` for how to regenerate them).
 """

@@ -551,11 +551,7 @@ export interface DataAge {
  * @param staleMs - The stale limit; see {@link staleAfterMs}.
  * @returns The age, whether it is stale, and its words.
  */
-export function dataAge(
-  observedAtMs: number | null,
-  nowMs: number,
-  staleMs: number = staleAfterMs({}),
-): DataAge {
+export function dataAge(observedAtMs: number | null, nowMs: number, staleMs: number): DataAge {
   if (observedAtMs === null) {
     return { ageMs: null, stale: true, text: "No reading yet" };
   }

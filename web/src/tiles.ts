@@ -28,7 +28,7 @@
  * - `fold`: a closed native disclosure in Source type, a 32px target.
  * - `sourceNote`: the folded source: closed, "Source · <what>, archived
  *   <time>", with a hatched chip (one per reason) when the archive lags the
- *   live reading by more than 15 minutes or a gap hides part of the chart;
+ *   live reading by more than the stale limit or a gap hides part of the chart;
  *   open, the full method paragraph (`.ov-source`). `sectionSource` ends a
  *   section shared with a zoom in it, on its tab only.
  *
@@ -378,10 +378,10 @@ export function archiveLagMs(snapshot: DashboardSnapshot): number {
 }
 
 /**
- * The chip's short reason for the archive lag, past 15 minutes.
+ * The chip's short reason for the archive lag, past the stale limit.
  *
  * @param snapshot - The dashboard snapshot.
- * @returns E.g. "archive 3 h 0 m behind"; null within 15 minutes.
+ * @returns E.g. "archive 3 h 0 m behind"; null within the limit.
  */
 export function lagCaveat(snapshot: DashboardSnapshot): string | null {
   const lag = archiveLagMs(snapshot);
@@ -443,7 +443,7 @@ export function sourceLine(snapshot: DashboardSnapshot, what: string): string {
 
 /**
  * A tile's folded source note. The chip shows when the archive lags the
- * live reading past 15 minutes (unless `spec.lag` is false), or a gap hides
+ * live reading past the stale limit (unless `spec.lag` is false), or a gap hides
  * part of the chart, and nowhere else; the in-chart hatch stays, and the
  * note explains it.
  *

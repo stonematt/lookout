@@ -30,6 +30,7 @@ charts. The design system is `DESIGN.md` at the repo root.
 | `server/env.ts`                        | Builds the readers from `process.env` and answers 500 naming unset variables                                                  |
 | `server/site-stations.ts`              | `SITE_STATIONS`: narrows and orders the station index the read functions serve                                                |
 | `server/release.ts`                    | `/api/v1/version` (`api/v1/version.ts`); the `VERSION` and SHA baked into the page (`src/release.ts`) and debug.html          |
+| `api/v1/*.ts`                          | The client API for installed apps (ADR-0012), at its own paths with no rewrite                                                |
 | `server/dev-fixtures.ts`               | The lane server's read functions, served from the goldens                                                                     |
 | `server/clean-paths.ts`                | The lane and preview servers' copy of the `vercel.json` rewrites to built pages (`/privacy`)                                  |
 | `tests/`                               | Vitest. `tests/golden.ts` loads `tests/golden/snapshots/` from the repo root, in place                                        |
@@ -181,7 +182,9 @@ built_at_ms}`. The refresh run writes it at the end of every run, success or
   paths with no rewrite. Two things differ. v1 fixes the shape of both
   documents (`tests/test_client_api_shape.py` guards it), and
   `/api/v1/dashboard` serves `schema_version` 5 only, a 502 for any other,
-  even one this site reads. A path the deployment lacks answers Vercel's own
+  even one this site reads. A field added since schema 5, such as
+  `stale_after_minutes`, is absent until that deployment's refresh run
+  writes it. A path the deployment lacks answers Vercel's own
   404, with no JSON `error`; a client tells an older server by that.
 - `GET /api/v1/version`: the deployed release, `{version, sha}`: the root
   `VERSION` (`YYYY.MM.N`) and the first 7 of `VERCEL_GIT_COMMIT_SHA`

@@ -20,7 +20,7 @@
  * snapshot's `battery_flags`, in ink; none when every flag is OK or the
  * snapshot predates the field.
  *
- * Each line turns to the stale style past 15 minutes on its own clock.
+ * Each line turns to the stale style at the snapshot's stale limit, on its own clock.
  *
  * With the station index (#273) the header is also the station's details
  * strip: its name, the reading line above (the newest reading time) and its
@@ -89,7 +89,7 @@ export function figuresLag(
   readingMs: number | null,
   figuresMs: number | null,
   nowMs: number,
-  staleMs: number = staleAfterMs({}),
+  staleMs: number,
 ): boolean {
   if (readingMs === null || figuresMs === null) return false;
   if (!dataAge(figuresMs, nowMs, staleMs).stale) return false;
