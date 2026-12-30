@@ -54,7 +54,8 @@ DAY_MS: int = 24 * HOUR_MS
 STATION_FRESH_MINUTES: int = 15
 """A live reading this old or older is stale: the station has stopped reporting.
 
-Three missed 5-minute reports. The same age as the site's `STALE_AFTER_MS`.
+Three missed 5-minute reports. The snapshot publishes it as
+`stale_after_minutes`, and the site and the iOS app take it from there.
 The station heartbeat (`lookout.utils.healthchecks`) and the snapshot's
 unusual rule (`lookout.snapshot.feature`) both read it through `is_fresh`.
 """

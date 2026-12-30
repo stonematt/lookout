@@ -18,6 +18,15 @@ describe("the lane server's read functions", () => {
     expect(await response!.json()).toEqual(golden("raining", "dashboard"));
   });
 
+  it("serves the client API's paths as the site's own", async () => {
+    for (const path of ["/dashboard", "/stations"]) {
+      const site = await devResponse(`${path}?fixture=raining`, {}, NOW);
+      const v1 = await devResponse(`/api/v1${path}?fixture=raining`, {}, NOW);
+      expect(v1!.status).toBe(200);
+      expect(await v1!.json()).toEqual(await site!.json());
+    }
+  });
+
   it("edits the dashboard for a variant no golden holds, and refuses an unknown one", async () => {
     type Doc = { current: Record<string, unknown>; feature: Record<string, unknown> };
     const calm = await devResponse("/dashboard?variant=calm", {}, NOW);

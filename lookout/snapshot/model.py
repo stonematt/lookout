@@ -36,6 +36,11 @@ rewritten, so the site reads every version listed in its
 shape alone adds the new version there; one that changes it makes the site
 refuse every curve file already written.
 
+Installed apps read the dashboard document at `/api/v1`, which stays at
+schema 5 (ADR-0012). There, a field that starts to be null is breaking too,
+even as a correction: `tests/test_client_api_shape.py` holds what was
+promised.
+
 Golden documents for the TypeScript tests live in `tests/golden/snapshots/`
 (see `tests/test_snapshot.py` for how to regenerate them).
 """
@@ -187,7 +192,9 @@ class SnapshotConditions:
     :param rain_event_in: Rain in the current event (`eventrainin`).
     :param solar_wm2: Solar radiation (`solarradiation`).
     :param uv_index: UV index (`uv`).
-    :param last_rain_ms: When it last rained (`lastRain`).
+    :param last_rain_ms: Ambient's own `lastRain` stamp, as sent. It is not
+        **last rain** (GLOSSARY), which is `RainNow.last_rain_ms` and the one
+        a client shows.
     :param temp_trend: Against 24 h before: "rising", "falling", "steady".
     :param barometer_trend: Against 3 h before: "rising", "falling", "steady".
     """
@@ -2030,6 +2037,9 @@ class Snapshot:
     :param tile_titles: The title text of the tiles whose title follows
         their mode or data (`lookout.snapshot.wet_mode` for the wet-or-dry
         tile).
+    :param stale_after_minutes: How old the newest observation is when the
+        snapshot turns **stale** (GLOSSARY): this old or older. A reader
+        counts the age on its own clock and takes the limit from here.
     :param stale_catalogs: The catalogs this run could not update and built
         from as last stored; empty on a normal run. `build_snapshot` never
         sets it: the refresh run does, after a caught catalog failure.
@@ -2061,6 +2071,7 @@ class Snapshot:
     wet_hours: WetHours
     wet_mode: WetMode
     tile_titles: TileTitles
+    stale_after_minutes: int
     stale_catalogs: Tuple[StaleCatalog, ...] = ()
 
     def dashboard(self) -> Dict[str, Any]:

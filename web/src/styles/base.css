@@ -295,7 +295,7 @@ a {
   color: var(--ink-3);
 }
 
-/* stale: past 15 minutes. The words say it; the hollow dot and a hatched
+/* stale: from the snapshot's stale limit on. The words say it; the hollow dot and a hatched
    chip back it, its stripes in a swatch beside the age, never under it */
 .masthead-line[data-stale="true"] .masthead-dot {
   background: transparent;

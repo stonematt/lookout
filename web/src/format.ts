@@ -41,8 +41,19 @@ export function stationFormat(
   return format;
 }
 
-/** The data age turns stale past this. */
-export const STALE_AFTER_MS = 15 * 60_000;
+/** The stale limit of a snapshot published before it carried its own (#802). */
+const FALLBACK_STALE_AFTER_MINUTES = 15;
+
+/**
+ * How old a snapshot's reading is when it turns stale (GLOSSARY): the limit
+ * the snapshot publishes.
+ *
+ * @param snapshot - The dashboard snapshot; without the limit, 15 minutes.
+ * @returns The limit in milliseconds.
+ */
+export function staleAfterMs(snapshot: { stale_after_minutes?: number }): number {
+  return (snapshot.stale_after_minutes ?? FALLBACK_STALE_AFTER_MINUTES) * 60_000;
+}
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -525,7 +536,7 @@ export function kwhPerM2(value: number, options: { unit?: boolean } = {}): strin
 export interface DataAge {
   /** Milliseconds since the observation, or null with none. */
   ageMs: number | null;
-  /** True past 15 minutes, or with no observation. */
+  /** True from the stale limit on, or with no observation. */
   stale: boolean;
   /** The words the header shows. */
   text: string;
@@ -537,14 +548,15 @@ export interface DataAge {
  *
  * @param observedAtMs - The newest observation, or null.
  * @param nowMs - The browser's clock.
+ * @param staleMs - The stale limit; see {@link staleAfterMs}.
  * @returns The age, whether it is stale, and its words.
  */
-export function dataAge(observedAtMs: number | null, nowMs: number): DataAge {
+export function dataAge(observedAtMs: number | null, nowMs: number, staleMs: number): DataAge {
   if (observedAtMs === null) {
     return { ageMs: null, stale: true, text: "No reading yet" };
   }
   const ageMs = Math.max(0, nowMs - observedAtMs);
-  const stale = ageMs > STALE_AFTER_MS;
+  const stale = ageMs >= staleMs;
   const duration = formatDuration(ageMs);
   return { ageMs, stale, text: stale ? `Stale: ${duration} old` : `${duration} ago` };
 }

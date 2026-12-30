@@ -55,11 +55,11 @@ describe("the header", () => {
     expect(stale()).toBe("false");
   });
 
-  it("turns stale past 15 minutes as the clock runs, with no new data", () => {
+  it("turns stale at 15 minutes as the clock runs, with no new data", () => {
     const header = mountHeader(host, () => clock);
     header.showSnapshot(raining);
 
-    clock = RAINING_OBSERVED + 15 * MIN;
+    clock = RAINING_OBSERVED + 15 * MIN - 1;
     header.tick();
     expect(stale()).toBe("false");
 
@@ -228,14 +228,25 @@ describe("the figures' own age", () => {
     expect(text(".masthead-figures .masthead-age")).toBe("Stale: 6 h old");
   });
 
+  it("turns stale at the snapshot's own limit, and forgets it with the station", () => {
+    clock = RAINING_OBSERVED + 6 * MIN;
+    const header = mountHeader(host, () => clock);
+    header.showSnapshot({ ...raining, stale_after_minutes: 5 });
+    expect(stale()).toBe("true");
+
+    header.reset();
+    header.showCurrent(live(RAINING_OBSERVED));
+    expect(stale()).toBe("false");
+  });
+
   it("decides the figures' line from the two times alone", () => {
     const now = RAINING_OBSERVED + HOUR;
-    expect(figuresLag(now - MIN, now - 10 * MIN, now)).toBe(false); // both fresh
-    expect(figuresLag(now - MIN, now - 16 * MIN, now)).toBe(true); // figures stale
-    expect(figuresLag(now - 20 * MIN, now - 30 * MIN, now)).toBe(false); // close
-    expect(figuresLag(now - 20 * MIN, now - 40 * MIN, now)).toBe(true); // far apart
-    expect(figuresLag(null, now - HOUR, now)).toBe(false);
-    expect(figuresLag(now, null, now)).toBe(false);
+    expect(figuresLag(now - MIN, now - 10 * MIN, now, 15 * MIN)).toBe(false); // both fresh
+    expect(figuresLag(now - MIN, now - 16 * MIN, now, 15 * MIN)).toBe(true); // figures stale
+    expect(figuresLag(now - 20 * MIN, now - 30 * MIN, now, 15 * MIN)).toBe(false); // close
+    expect(figuresLag(now - 20 * MIN, now - 40 * MIN, now, 15 * MIN)).toBe(true); // far apart
+    expect(figuresLag(null, now - HOUR, now, 15 * MIN)).toBe(false);
+    expect(figuresLag(now, null, now, 15 * MIN)).toBe(false);
   });
 
   it("dates the figures by the snapshot's observation, else its build", () => {

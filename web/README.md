@@ -30,6 +30,7 @@ charts. The design system is `DESIGN.md` at the repo root.
 | `server/env.ts`                        | Builds the readers from `process.env` and answers 500 naming unset variables                                                  |
 | `server/site-stations.ts`              | `SITE_STATIONS`: narrows and orders the station index the read functions serve                                                |
 | `server/release.ts`                    | `/api/v1/version` (`api/v1/version.ts`); the `VERSION` and SHA baked into the page (`src/release.ts`) and debug.html          |
+| `api/v1/*.ts`                          | The client API for installed apps (ADR-0012), at its own paths with no rewrite                                                |
 | `server/dev-fixtures.ts`               | The lane server's read functions, served from the goldens                                                                     |
 | `server/clean-paths.ts`                | The lane and preview servers' copy of the `vercel.json` rewrites to built pages (`/privacy`)                                  |
 | `tests/`                               | Vitest. `tests/golden.ts` loads `tests/golden/snapshots/` from the repo root, in place                                        |
@@ -71,7 +72,7 @@ cd web && npm run dev -- --port <port>
 
 This serves this worktree's `web/` on that port. `/dashboard`, `/current` and
 `/event` come from the golden snapshot documents in `tests/golden/snapshots/`,
-and `/status` from `tests/golden/status/`, run through the real handlers. `/api/v1/version` answers the checkout's `VERSION` with the SHA `local`. It needs no secrets and makes no network calls.
+and `/status` from `tests/golden/status/`, run through the real handlers. `/api/v1/dashboard` and `/api/v1/stations` come from the same goldens. `/api/v1/version` answers the checkout's `VERSION` with the SHA `local`. It needs no secrets and makes no network calls.
 Stop it with Ctrl-C, or `kill` its PID.
 
 - `?fixture=dry|raining|seasoned` on the page picks the golden (`seasoned` has
@@ -175,6 +176,16 @@ built_at_ms}`. The refresh run writes it at the end of every run, success or
   dashboard never reads it, and debug.html reads only its `version` and `sha`. Cached `s-maxage=60, stale-if-error=300`; 404 before
   any run has written one, 502 when Storj fails or holds something other than
   a status document (both `s-maxage=15`).
+- `GET /api/v1/stations` and `GET /api/v1/dashboard`: the client API, for
+  Lookout's own installed clients such as the iOS app (ADR-0012). They answer
+  as `/stations` and `/dashboard` do, through the same handlers, at their own
+  paths with no rewrite. Two things differ. v1 fixes the shape of both
+  documents (`tests/test_client_api_shape.py` guards it), and
+  `/api/v1/dashboard` serves `schema_version` 5 only, a 502 for any other,
+  even one this site reads. A field added since schema 5, such as
+  `stale_after_minutes`, is absent until that deployment's refresh run
+  writes it. A path the deployment lacks answers Vercel's own
+  404, with no JSON `error`; a client tells an older server by that.
 - `GET /api/v1/version`: the deployed release, `{version, sha}`: the root
   `VERSION` (`YYYY.MM.N`) and the first 7 of `VERCEL_GIT_COMMIT_SHA`
   (`local` without it). The first versioned client API (ADR-0007), served by
@@ -280,6 +291,9 @@ it serves the goldens' one station.
    `https://<domain>/current` (JSON with `last_data` not null),
    `https://<domain>/status` (the last refresh run's outcome) and the page
    (station name, reading time, a fresh data age).
-5. Make sure the production URL is public: Deployment Protection must not
+5. For the iOS app, the domain must answer over HTTPS with a certificate the
+   phone trusts. Vercel does this for its own and custom domains; a
+   deployment hosted elsewhere needs its own certificate.
+6. Make sure the production URL is public: Deployment Protection must not
    cover Production. Preview deployments stay behind Vercel login, which is
    the Hobby default.

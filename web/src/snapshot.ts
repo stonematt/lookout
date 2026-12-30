@@ -89,6 +89,7 @@ export interface SnapshotConditions {
   rain_event_in: number | null;
   solar_wm2: number | null;
   uv_index: number | null;
+  /** Ambient's own `lastRain` stamp; last rain is `rain_now.last_rain_ms`. */
   last_rain_ms: number | null;
   temp_trend: Trend | null;
   barometer_trend: Trend | null;
@@ -884,6 +885,12 @@ export interface DashboardSnapshot extends SnapshotHead {
    */
   battery_flags?: BatteryFlag[];
   /**
+   * How old the newest observation is when the snapshot turns stale: this
+   * old or older (GLOSSARY). Absent from snapshots published before #802;
+   * read it through `staleAfterMs` (`format.ts`).
+   */
+  stale_after_minutes?: number;
+  /**
    * What the Overview's feature tile shows, by the Feature Rule (ADR-0009).
    * Absent from snapshots published before Release A; the site then draws
    * no feature tile (ADR-0008).
@@ -1257,6 +1264,7 @@ export function parseDashboard(doc: unknown): DashboardSnapshot {
   checkSunMoon(head.sun_moon);
   const stale_catalogs = checkStaleCatalogs(head.stale_catalogs);
   checkBatteryFlags(head.battery_flags);
+  checkStaleAfter(head.stale_after_minutes);
   checkIndoor(head.indoor);
   checkFeature(head.feature);
   checkDrySpell(head.dry_spell);
@@ -1268,6 +1276,14 @@ export function parseDashboard(doc: unknown): DashboardSnapshot {
   checkWetMode(head.wet_mode);
   checkTileTitles(head.tile_titles);
   return { ...head, stale_catalogs } as unknown as DashboardSnapshot;
+}
+
+/** `stale_after_minutes` may be absent (before #802); when present it is a positive number. */
+function checkStaleAfter(minutes: unknown): void {
+  if (minutes === undefined) return;
+  if (typeof minutes !== "number" || !(minutes > 0)) {
+    throw new SnapshotContractError("dashboard: stale_after_minutes malformed");
+  }
 }
 
 /** `battery_flags` may be absent (N-1); when present it must be a list of flags. */

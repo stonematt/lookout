@@ -5,9 +5,9 @@ import {
   daysBetween,
   waterYearSpan,
   MONTHS,
-  STALE_AFTER_MS,
   WATER_MONTHS,
   dataAge,
+  staleAfterMs,
   dayText,
   degrees,
   formatDayCount,
@@ -223,26 +223,37 @@ describe("compassPoint", () => {
 
 describe("dataAge", () => {
   const observed = Date.UTC(2026, 0, 9, 0, 45);
+  const LIMIT = 15 * MIN;
 
-  it("is fresh up to 15 minutes", () => {
-    expect(dataAge(observed, observed + 3 * MIN)).toEqual({
+  it("is fresh under 15 minutes and stale from 15 on, as Python counts it", () => {
+    expect(dataAge(observed, observed + 3 * MIN, LIMIT)).toEqual({
       ageMs: 3 * MIN,
       stale: false,
       text: "3 m ago",
     });
-    expect(dataAge(observed, observed + STALE_AFTER_MS).stale).toBe(false);
+    expect(dataAge(observed, observed + 15 * MIN - 1, LIMIT).stale).toBe(false);
+    expect(dataAge(observed, observed + 15 * MIN, LIMIT).stale).toBe(true);
   });
 
-  it("turns stale past 15 minutes and keeps counting", () => {
-    expect(dataAge(observed, observed + 16 * MIN)).toMatchObject({
+  it("takes its limit from the snapshot, or 15 minutes from one without it", () => {
+    const limit = staleAfterMs({ stale_after_minutes: 5 });
+    expect(dataAge(observed, observed + 5 * MIN - 1, limit).stale).toBe(false);
+    expect(dataAge(observed, observed + 5 * MIN, limit).stale).toBe(true);
+    expect(staleAfterMs({})).toBe(15 * MIN);
+  });
+
+  it("keeps counting once stale", () => {
+    expect(dataAge(observed, observed + 16 * MIN, LIMIT)).toMatchObject({
       stale: true,
       text: "Stale: 16 m old",
     });
-    expect(dataAge(observed, observed + (26 * 60 + 3) * MIN).text).toBe("Stale: 1 d 2 h old");
+    expect(dataAge(observed, observed + (26 * 60 + 3) * MIN, LIMIT).text).toBe(
+      "Stale: 1 d 2 h old",
+    );
   });
 
   it("is stale with no observation at all", () => {
-    expect(dataAge(null, observed)).toEqual({
+    expect(dataAge(null, observed, LIMIT)).toEqual({
       ageMs: null,
       stale: true,
       text: "No reading yet",
@@ -250,7 +261,7 @@ describe("dataAge", () => {
   });
 
   it("treats a clock behind the observation as just now", () => {
-    expect(dataAge(observed, observed - 2 * MIN).text).toBe("under 1 m ago");
+    expect(dataAge(observed, observed - 2 * MIN, LIMIT).text).toBe("under 1 m ago");
   });
 });
 
